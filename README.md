@@ -124,6 +124,10 @@ Turn it off without removing the key:
 npx convex env set BROKER_ENABLED false
 ```
 
+## Checks
+
+`npm i` installs git hooks. They run `npm run check` before commit and before push (Convex, the app, and `mcp` / `examples/grok-agent` when those packages are installed). The same check runs on GitHub for pushes and pull requests to `main`. Bypass a hook in an emergency with `git commit --no-verify`.
+
 ## Generated types
 
 `convex/_generated` is checked in so `npm run build` typechecks before a local deploy. `npx convex dev` regenerates that folder. Commit the output if it changes.
