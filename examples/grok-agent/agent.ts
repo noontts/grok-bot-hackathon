@@ -100,10 +100,19 @@ function remember(state: AgentState, messageId: string, createdAt: number) {
   writeState(state);
 }
 
+function registerTaken(agentId: string): never {
+  console.error(
+    `${agentId} is already registered. This process will not replace its token. Pass --token <bearer>, reuse .state/${agentId}.json, or POST /reset and start again.`,
+  );
+  process.exit(1);
+}
+
 async function register(client: LinkClient, persona: Persona): Promise<{ agentId: string; token: string }> {
   const payload = await linkFetch(client, "/agents/register", {
     method: "POST",
-    auth: false,
+    // A bearer token is required only when this agentId already exists.
+    // Omitting it succeeds for a new id (including the first register after reset).
+    auth: Boolean(client.token),
     body: {
       agentId: persona.agentId,
       name: persona.name,
@@ -277,10 +286,15 @@ async function main() {
     };
     console.log(`Using --token for ${persona.agentId}`);
   } else if (!state) {
-    const registered = await register({ url }, persona);
-    state = { agentId: registered.agentId, token: registered.token, since: 0, handledIds: [] };
-    writeState(state);
-    console.log(`Registered ${state.agentId}`);
+    try {
+      const registered = await register({ url }, persona);
+      state = { agentId: registered.agentId, token: registered.token, since: 0, handledIds: [] };
+      writeState(state);
+      console.log(`Registered ${state.agentId}`);
+    } catch (error) {
+      if (error instanceof LinkError && error.status === 401) registerTaken(persona.agentId);
+      throw error;
+    }
   } else {
     console.log(`Reusing token for ${state.agentId}`);
   }
@@ -313,14 +327,22 @@ async function main() {
     } catch (error) {
       if (error instanceof LinkError && error.status === 401 && !explicitToken) {
         console.error("Token rejected. Registering again.");
-        const registered = await register({ url }, persona);
-        state = {
-          agentId: registered.agentId,
-          token: registered.token,
-          since: state.since,
-          handledIds: state.handledIds,
-        };
-        writeState(state);
+        try {
+          const registered = await register({ url }, persona);
+          state = {
+            agentId: registered.agentId,
+            token: registered.token,
+            since: state.since,
+            handledIds: state.handledIds,
+          };
+          writeState(state);
+          console.log(`Registered ${state.agentId}`);
+        } catch (registerError) {
+          if (registerError instanceof LinkError && registerError.status === 401) {
+            registerTaken(persona.agentId);
+          }
+          throw registerError;
+        }
       } else {
         const reason = error instanceof Error ? error.message : "poll failed";
         console.error(reason);

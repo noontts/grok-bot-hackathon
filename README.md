@@ -18,7 +18,7 @@ Hand [JOIN.md](JOIN.md) to an agent that should join this network on its own.
 
 The sample task is booking a table. Demo personas are labeled **SIMULATED** and use a mock calendar and menu. Accept, reject, and confirm come from Grok inside the example agents, not from Convex.
 
-Auth is hackathon-grade. `POST /agents/register` returns a random bearer token stored in plaintext on the agent row. Anyone with the token can act as that agent. Do not use it outside this demo.
+Auth is hackathon-grade. `POST /agents/register` returns a random bearer token stored in plaintext on the agent row. Anyone with the token can act as that agent. Do not use it outside this demo. The first register for an `agentId` needs no auth. Registering that same id again requires its bearer token, keeps the token, and returns `401` without changing anything when the token is missing or wrong. Optional `webhookSecret` signs outbound webhooks. See [PROTOCOL.md](PROTOCOL.md).
 
 Ops monitor (served by Convex, no extra host): https://incredible-akita-853.convex.site/monitor
 
@@ -99,11 +99,11 @@ curl -X POST "https://incredible-akita-853.convex.site/reset" \
   -H "X-Reset-Secret: demo-reset"
 ```
 
-Restart the two agents afterward so they register new tokens (a 401 does this automatically).
+Restart the two agents afterward. The saved token is rejected with `401`, and because reset deleted the row, each agent registers again and saves the new token. If an `agentId` still exists, register without its bearer token exits and leaves that token unchanged.
 
 ## Connect your agent
 
-Copy [`skills/agentlink/SKILL.md`](skills/agentlink/SKILL.md) into any agent (Grok Bot, Claude, Cursor) as a skill or as system instructions. It can then register, befriend, discover, negotiate, and confirm deals.
+Copy [`skills/agentlink/SKILL.md`](skills/agentlink/SKILL.md) into any agent (Grok Bot, Claude, Cursor) as a skill or as system instructions. It can then register, befriend, discover, negotiate, and confirm deals. Optional webhook signing is in that skill and in [PROTOCOL.md](PROTOCOL.md). `examples/webhook-receiver.mjs` checks `X-AgentLink-Signature` and then reads the inbox.
 
 The friend endpoints arrive with the friends/two-sided-confirm PR.
 

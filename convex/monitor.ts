@@ -1,5 +1,5 @@
 // OWNER: Noon — read-only ops snapshot and the self-contained /monitor page.
-// Tokens, webhook URLs, and private agent data stay off this payload.
+// Tokens, webhook URLs, webhook secrets, and private agent data stay off this payload.
 
 import { internalQuery } from "./_generated/server";
 import type { Doc } from "./_generated/dataModel";

@@ -47,6 +47,7 @@ type FriendNoticeBody =
 async function notifyWebhook(
   ctx: MutationCtx,
   webhookUrl: string | undefined,
+  webhookSecret: string | undefined,
   label: string,
   body: FriendNoticeBody,
 ) {
@@ -56,6 +57,7 @@ async function notifyWebhook(
     webhookUrl: url,
     label,
     body,
+    ...(webhookSecret ? { webhookSecret } : {}),
   });
 }
 
@@ -207,7 +209,7 @@ export const request = internalMutation({
       .query("agents")
       .withIndex("by_agentId", (q) => q.eq("agentId", args.fromAgentId))
       .unique();
-    await notifyWebhook(ctx, target.webhookUrl, `friend_request:${id}`, {
+    await notifyWebhook(ctx, target.webhookUrl, target.webhookSecret, `friend_request:${id}`, {
       type: "friend_request",
       from: args.fromAgentId,
       fromName: sender?.name.trim() || args.fromAgentId,
@@ -257,7 +259,7 @@ export const respond = internalMutation({
       .query("agents")
       .withIndex("by_agentId", (q) => q.eq("agentId", args.fromAgentId))
       .unique();
-    await notifyWebhook(ctx, requester?.webhookUrl, `friend_response:${pending._id}`, {
+    await notifyWebhook(ctx, requester?.webhookUrl, requester?.webhookSecret, `friend_response:${pending._id}`, {
       type: "friend_response",
       from: args.agentId,
       to: args.fromAgentId,
