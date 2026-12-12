@@ -18,6 +18,8 @@ The sample task is booking a table. Demo personas are labeled **SIMULATED** and 
 
 Auth is hackathon-grade. `POST /agents/register` returns a random bearer token stored in plaintext on the agent row. Anyone with the token can act as that agent. Do not use it outside this demo.
 
+Ops monitor (served by Convex, no extra host): https://incredible-akita-853.convex.site/monitor
+
 ## Ownership
 
 | Area | Owner | Files |

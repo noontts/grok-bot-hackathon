@@ -6,7 +6,7 @@
 
 import OpenAI from "openai";
 import { internal } from "./_generated/api";
-import { internalAction } from "./_generated/server";
+import { internalAction, type ActionCtx } from "./_generated/server";
 import { v } from "convex/values";
 import {
   BROKER_ID,
@@ -93,6 +93,34 @@ function parseRanking(raw: string, agents: DirectoryEntry[]): RankedAgent[] | nu
   return ranked.length > 0 ? ranked : null;
 }
 
+function safeBrokerDetail(text: string): string {
+  return text
+    .replace(/sk-[A-Za-z0-9_-]+/g, "sk-redacted")
+    .replace(/\bxai-[A-Za-z0-9_-]+\b/g, "xai-redacted")
+    .replace(/Bearer\s+[A-Za-z0-9._~+/=-]{20,}/gi, "Bearer redacted")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 500);
+}
+
+async function recordBroker(ctx: ActionCtx, detail: string, taskId?: string): Promise<void> {
+  try {
+    await ctx.runMutation(internal.events.record, {
+      kind: "broker",
+      severity: "error",
+      detail: safeBrokerDetail(detail),
+      agentId: BROKER_ID,
+      ...(taskId ? { taskId } : {}),
+    });
+  } catch (error) {
+    console.warn("event record failed", error);
+  }
+}
+
+function errorText(error: unknown): string {
+  return error instanceof Error ? error.message : "request failed";
+}
+
 async function grokText(system: string, user: string, maxTokens: number): Promise<string> {
   const apiKey = readEnv("XAI_API_KEY");
   if (!apiKey) throw new Error("XAI_API_KEY is not set");
@@ -123,7 +151,7 @@ export const rankAgents = internalAction({
     request: v.string(),
     agents: v.array(directoryEntry),
   },
-  handler: async (_ctx, args): Promise<RankedAgent[]> => {
+  handler: async (ctx, args): Promise<RankedAgent[]> => {
     const fallback = rankByKeyword(args.request, args.agents);
     if (!brokerEnabled()) return fallback;
     try {
@@ -147,6 +175,7 @@ export const rankAgents = internalAction({
       return parseRanking(raw, args.agents) ?? fallback;
     } catch (error) {
       console.warn("broker rank failed", error);
+      await recordBroker(ctx, `Broker rank failed: ${errorText(error)}`);
       return fallback;
     }
   },
@@ -198,6 +227,7 @@ export const afterMessage = internalAction({
         }
       } catch (error) {
         console.warn("broker summary failed", error);
+        await recordBroker(ctx, `Broker summary failed: ${errorText(error)}`, task._id);
       }
     }
 
@@ -240,7 +270,7 @@ export const afterMessage = internalAction({
       );
       const body = asInform(raw);
       if (!body) return null;
-      await ctx.runMutation(internal.messages.append, {
+      const posted = await ctx.runMutation(internal.messages.append, {
         taskId: task._id,
         from: BROKER_ID,
         to: recipient,
@@ -248,8 +278,12 @@ export const afterMessage = internalAction({
         body,
         summary: "Broker: possible compromise",
       });
+      if (!posted.ok) {
+        await recordBroker(ctx, `Broker send failed: ${posted.error}`, task._id);
+      }
     } catch (error) {
       console.warn("broker nudge failed", error);
+      await recordBroker(ctx, `Broker nudge failed: ${errorText(error)}`, task._id);
     }
     return null;
   },

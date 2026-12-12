@@ -19,6 +19,13 @@ function isRecord(value: unknown): value is Json {
   return !!value && typeof value === "object" && !Array.isArray(value);
 }
 
+function containsSecret(value: unknown): boolean {
+  if (Array.isArray(value)) return value.some((item) => containsSecret(item));
+  if (!isRecord(value)) return false;
+  if ("token" in value || "webhookUrl" in value) return true;
+  return Object.values(value).some((item) => containsSecret(item));
+}
+
 function readDotEnvValue(name: string): string | undefined {
   try {
     const text = readFileSync(new URL("../.env.local", import.meta.url), "utf8");
@@ -854,6 +861,48 @@ async function main(): Promise<void> {
         got.type === want.type && got.from === want.from && got.to === want.to && got.body === want.body,
         `thread[${index}] is ${got.type} ${got.from} -> ${got.to}, expected ${want.type} ${want.from} -> ${want.to}`,
       );
+    }
+  });
+
+  await step("GET /monitor returns HTML and /monitor/data has no tokens", async () => {
+    expect(personal && friend && restaurant, "agents were not registered");
+    const tokens = [personal.token, friend.token, restaurant.token];
+
+    const page = await fetch(`${baseUrl}/monitor`);
+    const html = await page.text();
+    const pageType = page.headers.get("content-type") ?? "";
+    expect(page.status === 200, `GET /monitor returned ${page.status}`);
+    expect(pageType.includes("text/html"), `GET /monitor content-type is ${pageType}`);
+    expect(/<html[\s>]/i.test(html), "GET /monitor was not an HTML document");
+    expect(html.includes("AGENTLINK"), "GET /monitor was not the ops page");
+    for (const token of tokens) {
+      expect(!html.includes(token), "monitor HTML included a bearer token");
+    }
+
+    const dataResponse = await fetch(`${baseUrl}/monitor/data`);
+    const raw = await dataResponse.text();
+    const dataType = dataResponse.headers.get("content-type") ?? "";
+    expect(dataResponse.status === 200, `GET /monitor/data returned ${dataResponse.status}`);
+    expect(dataType.includes("application/json"), `GET /monitor/data content-type is ${dataType}`);
+    for (const token of tokens) {
+      expect(!raw.includes(token), "monitor data included a bearer token");
+    }
+    const data = asRecord(JSON.parse(raw), "monitor data");
+    expect(!containsSecret(data), "monitor data included token or webhookUrl");
+    if (!Array.isArray(data.agents)) fail("monitor data agents was not an array");
+    if (!Array.isArray(data.tasks)) fail("monitor data tasks was not an array");
+    if (!Array.isArray(data.messages)) fail("monitor data messages was not an array");
+    if (!Array.isArray(data.events)) fail("monitor data events was not an array");
+    const ids = new Set(
+      data.agents.map((item) => asString(asRecord(item, "monitor agent").agentId, "monitor agent.agentId")),
+    );
+    expect(ids.has(personalId), `monitor data missing ${personalId}`);
+    expect(ids.has(restaurantId), `monitor data missing ${restaurantId}`);
+    for (const item of data.agents) {
+      const agent = asRecord(item, "monitor agent");
+      if ("webhook" in agent) {
+        expect(typeof agent.webhook === "boolean", "monitor webhook was not yes/no");
+      }
     }
   });
 

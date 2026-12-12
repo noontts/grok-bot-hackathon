@@ -6,7 +6,7 @@ import type { QueryCtx } from "./_generated/server";
 import { internalMutation, internalQuery, query } from "./_generated/server";
 import { v } from "convex/values";
 import { BROKER_ID, isPublicAgent } from "./protocol";
-import { agentKind } from "./schema";
+import { agentKind, agentVia } from "./schema";
 
 export type PublicAgent = {
   agentId: string;
@@ -174,6 +174,7 @@ export const register = internalMutation({
     data: v.optional(v.any()),
     webhookUrl: v.optional(v.string()),
     public: v.optional(v.boolean()),
+    via: v.optional(agentVia),
   },
   handler: async (ctx, args) => {
     const requestedId = args.agentId?.trim();
@@ -203,6 +204,7 @@ export const register = internalMutation({
       data: args.data !== undefined ? args.data : (existing?.data ?? null),
       token,
       public: isPublic,
+      via: args.via ?? existing?.via ?? "http",
     };
 
     if (existing) {

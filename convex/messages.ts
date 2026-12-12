@@ -200,6 +200,8 @@ export const deliveryFor = internalQuery({
     if (!recipient?.webhookUrl) return null;
     return {
       webhookUrl: recipient.webhookUrl,
+      agentId: recipient.agentId,
+      taskId: message.taskId,
       body: {
         messageId: message._id,
         taskId: message.taskId,
