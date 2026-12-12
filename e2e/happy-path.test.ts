@@ -1,8 +1,9 @@
 // Happy-path only. Two personal TEST agents plus a public restaurant. No Grok.
 // Node 22+: npm run test:e2e
 
-import { createServer, type Server } from "node:http";
+import { createHmac } from "node:crypto";
 import { readFileSync } from "node:fs";
+import { createServer, type IncomingHttpHeaders, type Server } from "node:http";
 
 type Json = Record<string, unknown>;
 
@@ -126,6 +127,7 @@ async function register(input: {
   kind: "personal" | "business";
   capabilities: string[];
   webhookUrl?: string;
+  webhookSecret?: string;
 }): Promise<Agent> {
   const body = asRecord(
     await request("/agents/register", {
@@ -138,6 +140,7 @@ async function register(input: {
         capabilities: input.capabilities,
         persona: "TEST agent driven by e2e/happy-path.test.ts. Not demo data.",
         ...(input.webhookUrl ? { webhookUrl: input.webhookUrl } : {}),
+        ...(input.webhookSecret ? { webhookSecret: input.webhookSecret } : {}),
       },
     }),
     "register",
@@ -241,6 +244,7 @@ async function incomingFriendRequests(token: string): Promise<FriendRequestNotic
 }
 
 const webhookHits: Json[] = [];
+const webhookCaptures: Array<{ rawBody: string; headers: IncomingHttpHeaders }> = [];
 let webhookServer: Server | undefined;
 let webhookUrl = "";
 
@@ -260,7 +264,10 @@ async function startWebhook(): Promise<void> {
           body = { raw };
         }
       }
-      if (isRecord(body)) webhookHits.push(body);
+      if (isRecord(body)) {
+        webhookHits.push(body);
+        webhookCaptures.push({ rawBody: raw, headers: req.headers });
+      }
       res.writeHead(204);
       res.end();
     });
@@ -298,6 +305,33 @@ async function waitForWebhooks(
   fail(
     `timed out waiting for ${count} ${label} webhook(s); saw ${webhookCount(predicate)}: ${JSON.stringify(webhookHits)}`,
   );
+}
+
+function headerValue(headers: IncomingHttpHeaders, name: string): string | undefined {
+  const value = headers[name.toLowerCase()];
+  return typeof value === "string" ? value : undefined;
+}
+
+function hmacHex(secret: string, rawBody: string): string {
+  return createHmac("sha256", secret).update(rawBody).digest("hex");
+}
+
+function expectWebhook(hit: Json, event: string, secret?: string): void {
+  const capture = webhookCaptures[webhookHits.indexOf(hit)];
+  expect(capture, "missing raw webhook capture");
+  if (!capture) return;
+  const eventHeader = headerValue(capture.headers, "x-agentlink-event");
+  expect(eventHeader === event, `X-AgentLink-Event is ${String(eventHeader)}, expected ${event}`);
+  const signature = headerValue(capture.headers, "x-agentlink-signature");
+  const hub = headerValue(capture.headers, "x-hub-signature-256");
+  if (!secret) {
+    expect(signature === undefined, "unsigned webhook included X-AgentLink-Signature");
+    expect(hub === undefined, "unsigned webhook included X-Hub-Signature-256");
+    return;
+  }
+  const hex = hmacHex(secret, capture.rawBody);
+  expect(signature === hex, `X-AgentLink-Signature ${String(signature)} does not match HMAC of the raw body`);
+  expect(hub === `sha256=${hex}`, `X-Hub-Signature-256 ${String(hub)} does not match sha256=${hex}`);
 }
 
 function pause(ms: number): Promise<void> {
@@ -370,6 +404,9 @@ const suffix = `${Date.now().toString(36)}-${crypto.randomUUID().slice(0, 8)}`;
 const personalId = `test-personal-a-${suffix}`;
 const friendId = `test-personal-b-${suffix}`;
 const restaurantId = `test-restaurant-${suffix}`;
+const hookBusinessId = `test-hook-biz-${suffix}`;
+const hookPersonalId = `test-hook-pal-${suffix}`;
+const webhookSecret = `whsec-${suffix}`;
 
 const discoverBody = "TEST: table for 2 on 2026-12-12 around 19:00. Thai food. Budget 800 THB.";
 const queryBody = "TEST: do you have a table for 2 tonight at 19:00, and what is the price?";
@@ -509,7 +546,9 @@ async function main(): Promise<void> {
       hit.type === "friend_request" && hit.from === personalId && hit.to === friendId;
     await waitForWebhooks(isRequest, 1, "friend_request");
     const requestHit = webhookHits.find(isRequest);
+    expect(requestHit, "friend_request webhook missing");
     expect(requestHit?.fromName === "TEST personal A", `friend_request fromName is ${String(requestHit?.fromName)}`);
+    if (requestHit) expectWebhook(requestHit, "friend_request");
     expect(typeof requestHit?.createdAt === "number", "friend_request createdAt was not a number");
     await pause(2000);
     expect(webhookCount(isRequest) === 1, `duplicate request sent ${webhookCount(isRequest)} webhooks`);
@@ -571,7 +610,9 @@ async function main(): Promise<void> {
       hit.accepted === true;
     await waitForWebhooks(isResponse, 1, "friend_response");
     const responseHit = webhookHits.find(isResponse);
+    expect(responseHit, "friend_response webhook missing");
     expect(typeof responseHit?.respondedAt === "number", "friend_response respondedAt was not a number");
+    if (responseHit) expectWebhook(responseHit, "friend_response");
 
     const againAccept = asRecord(
       await request("/friends/respond", {
@@ -855,6 +896,153 @@ async function main(): Promise<void> {
         `thread[${index}] is ${got.type} ${got.from} -> ${got.to}, expected ${want.type} ${want.from} -> ${want.to}`,
       );
     }
+  });
+
+  await step("unsigned message webhook has no signature headers", async () => {
+    expect(personal, "personal A was not registered");
+    const business = await register({
+      agentId: hookBusinessId,
+      name: "TEST hook business",
+      kind: "business",
+      capabilities: ["dining"],
+      webhookUrl,
+    });
+    const created = asRecord(
+      await request("/tasks", {
+        method: "POST",
+        token: personal.token,
+        body: {
+          title: "TEST webhook",
+          request: "TEST unsigned webhook delivery.",
+          participantIds: [hookBusinessId],
+        },
+      }),
+      "hook task",
+    );
+    const hookTaskId = asString(created.taskId, "hook taskId");
+    await send(personal.token, {
+      taskId: hookTaskId,
+      to: hookBusinessId,
+      type: "inform",
+      body: "TEST unsigned webhook delivery.",
+      summary: "TEST unsigned webhook",
+    });
+    const isUnsigned = (hit: Json) =>
+      hit.type === "inform" && hit.to === hookBusinessId && hit.body === "TEST unsigned webhook delivery.";
+    await waitForWebhooks(isUnsigned, 1, "unsigned message");
+    const hit = webhookHits.find(isUnsigned);
+    expect(hit, "unsigned message webhook missing");
+    if (hit) expectWebhook(hit, "message");
+
+    const again = asRecord(
+      await request("/agents/register", {
+        method: "POST",
+        body: {
+          agentId: hookBusinessId,
+          name: "TEST hook business",
+          kind: "business",
+          owner: "e2e",
+          capabilities: ["dining"],
+          persona: "TEST agent driven by e2e/happy-path.test.ts. Not demo data.",
+          webhookUrl,
+          webhookSecret,
+        },
+      }),
+      "re-register",
+    );
+    expect(asString(again.token, "re-register token") === business.token, "re-register returned a new token");
+    expect(!("webhookSecret" in again), "re-register response included webhookSecret");
+    expect(!JSON.stringify(again).includes(webhookSecret), "re-register response leaked webhookSecret");
+
+    await send(personal.token, {
+      taskId: hookTaskId,
+      to: hookBusinessId,
+      type: "inform",
+      body: "TEST signed webhook delivery.",
+      summary: "TEST signed webhook",
+    });
+    const isSigned = (item: Json) =>
+      item.type === "inform" && item.to === hookBusinessId && item.body === "TEST signed webhook delivery.";
+    await waitForWebhooks(isSigned, 1, "signed message");
+    const signedHit = webhookHits.find(isSigned);
+    expect(signedHit, "signed message webhook missing");
+    if (signedHit) expectWebhook(signedHit, "message", webhookSecret);
+    const still = await inbox(business.token);
+    expectInboxHas(
+      still,
+      { type: "inform", from: personalId, body: "TEST unsigned webhook delivery.", taskId: hookTaskId },
+      "hook business",
+    );
+
+    const agents = await request("/agents", { method: "GET" });
+    const encoded = JSON.stringify(agents);
+    expect(!encoded.includes(webhookSecret), "GET /agents included webhookSecret");
+    expect(!encoded.includes(business.token), "GET /agents included the business token");
+    const row = agentIds(agents).get(hookBusinessId);
+    expect(row, `public directory missing ${hookBusinessId}`);
+    expect(!("webhookSecret" in row), "agent row has webhookSecret");
+    expect(!("token" in row), "agent row has token");
+    expect(!("webhookUrl" in row), "agent row has webhookUrl");
+
+    for (const secret of ["", "   "]) {
+      const rejected = asRecord(
+        await request("/agents/register", {
+          method: "POST",
+          expectStatus: 400,
+          body: {
+            agentId: hookBusinessId,
+            name: "TEST should not apply",
+            kind: "business",
+            owner: "e2e",
+            capabilities: ["dining"],
+            webhookSecret: secret,
+          },
+        }),
+        "empty webhookSecret",
+      );
+      expect(typeof rejected.error === "string", `empty secret response was ${JSON.stringify(rejected)}`);
+    }
+
+    await send(personal.token, {
+      taskId: hookTaskId,
+      to: hookBusinessId,
+      type: "inform",
+      body: "TEST secret kept after empty rejection.",
+      summary: "TEST secret kept",
+    });
+    const isKept = (item: Json) => item.body === "TEST secret kept after empty rejection.";
+    await waitForWebhooks(isKept, 1, "kept secret");
+    const keptHit = webhookHits.find(isKept);
+    expect(keptHit, "kept-secret webhook missing");
+    if (keptHit) expectWebhook(keptHit, "message", webhookSecret);
+  });
+
+  await step("signed friend_request webhook matches HMAC of the raw body", async () => {
+    expect(personal, "personal A was not registered");
+    const pal = await register({
+      agentId: hookPersonalId,
+      name: "TEST hook personal",
+      kind: "personal",
+      capabilities: ["calendar"],
+      webhookUrl,
+      webhookSecret,
+    });
+    await request("/friends/request", {
+      method: "POST",
+      token: personal.token,
+      body: { to: hookPersonalId },
+    });
+    const isSignedRequest = (hit: Json) =>
+      hit.type === "friend_request" && hit.from === personalId && hit.to === hookPersonalId;
+    await waitForWebhooks(isSignedRequest, 1, "signed friend_request");
+    const hit = webhookHits.find(isSignedRequest);
+    expect(hit, "signed friend_request webhook missing");
+    if (hit) expectWebhook(hit, "friend_request", webhookSecret);
+    const pending = await incomingFriendRequests(pal.token);
+    expect(
+      pending.some((row) => row.from === personalId),
+      `signed recipient inbox missing the request: ${JSON.stringify(pending)}`,
+    );
   });
 
   stopWebhook();

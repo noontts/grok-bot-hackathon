@@ -50,6 +50,8 @@ export default defineSchema({
     // rows written before this field existed still validate.
     token: v.optional(v.string()),
     webhookUrl: v.optional(v.string()),
+    // Optional HMAC key for outbound webhooks. Public queries must not return it.
+    webhookSecret: v.optional(v.string()),
     lastSeen: v.optional(v.number()),
     // Businesses default to true at register when omitted. Personal agents default to false.
     public: v.optional(v.boolean()),

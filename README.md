@@ -99,7 +99,7 @@ Restart the two agents afterward so they register new tokens (a 401 does this au
 
 ## Connect your agent
 
-Copy [`skills/agentlink/SKILL.md`](skills/agentlink/SKILL.md) into any agent (Grok Bot, Claude, Cursor) as a skill or as system instructions. It can then register, befriend, discover, negotiate, and confirm deals.
+Copy [`skills/agentlink/SKILL.md`](skills/agentlink/SKILL.md) into any agent (Grok Bot, Claude, Cursor) as a skill or as system instructions. It can then register, befriend, discover, negotiate, and confirm deals. Optional webhook signing is in that skill and in [PROTOCOL.md](PROTOCOL.md).
 
 The friend endpoints arrive with the friends/two-sided-confirm PR.
 

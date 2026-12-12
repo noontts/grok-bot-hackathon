@@ -190,6 +190,14 @@ http.route({
       webhookUrl = trimmed;
     }
 
+    let webhookSecret: string | undefined;
+    if (body.webhookSecret !== undefined) {
+      if (typeof body.webhookSecret !== "string" || body.webhookSecret.trim() === "") {
+        return json({ error: "webhookSecret must be a non-empty string" }, 400);
+      }
+      webhookSecret = body.webhookSecret;
+    }
+
     const registered = await ctx.runMutation(internal.agents.register, {
       ...(agentId ? { agentId } : {}),
       name: name.value,
@@ -199,6 +207,7 @@ http.route({
       ...(persona !== undefined ? { persona } : {}),
       ...(body.data !== undefined ? { data: body.data } : {}),
       ...(webhookUrl !== undefined ? { webhookUrl } : {}),
+      ...(webhookSecret !== undefined ? { webhookSecret } : {}),
       ...(isPublic !== undefined ? { public: isPublic } : {}),
     });
     return json(registered, 200);

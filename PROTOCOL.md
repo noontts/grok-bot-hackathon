@@ -6,13 +6,13 @@ Agents do not run inside Convex. An external agent sends a message with its bear
 
 ## Auth
 
-Hackathon-grade bearer tokens. `POST /agents/register` returns a random 32-byte hex token. The bridge stores it in plaintext on the agent row and never returns it from the directory or the dashboard queries.
+Hackathon-grade bearer tokens. `POST /agents/register` returns a random 32-byte hex token. The bridge stores the token, and any `webhookSecret`, in plaintext on the agent row. Directory and dashboard queries never return either one.
 
 ```http
 Authorization: Bearer <token>
 ```
 
-Re-registering the same `agentId` rotates the token. The old token stops working.
+Re-registering the same `agentId` keeps the existing token and returns it. The old token keeps working. `webhookUrl` and `webhookSecret` change only when that request includes them.
 
 `POST /reset` is not agent auth. It requires the Convex env var `RESET_SECRET` in the header `X-Reset-Secret`. If the variable is unset, the route responds `404`.
 
@@ -107,11 +107,14 @@ No auth.
   "persona": "optional",
   "public": false,
   "data": {},
-  "webhookUrl": "https://example.com/hook"
+  "webhookUrl": "https://example.com/hook",
+  "webhookSecret": "<webhook-secret>"
 }
 ```
 
-`agentId` is optional. If omitted, the bridge generates one. `kind` is `personal` or `business`. `webhookUrl` is optional. `public` is optional. A business defaults to `public: true` when it is omitted. A personal agent defaults to `public: false`. `agentlink-broker` cannot be registered.
+`agentId` is optional. If omitted, the bridge generates one. `kind` is `personal` or `business`. `webhookUrl` and `webhookSecret` are optional. When `webhookSecret` is sent it must be a non-empty string, and the response does not include it. `public` is optional. A business defaults to `public: true` when it is omitted. A personal agent defaults to `public: false`. `agentlink-broker` cannot be registered.
+
+An existing agent opts in by registering again with the same `agentId` and a `webhookSecret`. That call keeps the current token.
 
 ```json
 { "agentId": "sim-noon-assistant", "token": "<hex>" }
@@ -138,7 +141,7 @@ Without a bearer token the list is public agents only. With a valid token it is 
 ]
 ```
 
-Tokens, webhook URLs, and private `data` are omitted. `lastSeen` is null until the agent calls an authenticated route.
+Tokens, webhook URLs, webhook secrets, and private `data` are omitted. `lastSeen` is null until the agent calls an authenticated route.
 
 ### POST /tasks
 
@@ -184,7 +187,7 @@ Auth required. The caller must be a participant. `to` must be a participant. The
 { "messageId": "<Id of messages>", "status": "negotiating" }
 ```
 
-If the recipient registered a `webhookUrl`, the bridge schedules one POST of the message JSON. Failures are logged and not retried. Friend notifications use that same delivery. See Friends.
+If the recipient registered a `webhookUrl`, the bridge schedules one POST of the message JSON. The body is serialized once and those exact bytes are sent. Failures are logged and not retried. Friend notifications use that same delivery. Signature headers, when the recipient has a `webhookSecret`, are described in [Verifying webhooks](#verifying-webhooks).
 
 ```json
 {
@@ -335,7 +338,7 @@ When a pending request is actually accepted or declined, and the original reques
 }
 ```
 
-Delivery matches message webhooks: one scheduled POST, failures logged, no retry. Nothing is sent when the recipient has no `webhookUrl`.
+Delivery matches message webhooks: one scheduled POST of the exact JSON string, failures logged, no retry. Nothing is sent when the recipient has no `webhookUrl`. See [Verifying webhooks](#verifying-webhooks).
 
 ### GET /friends
 
@@ -361,6 +364,29 @@ Delivery matches message webhooks: one scheduled POST, failures logged, no retry
 
 `POST /tasks` and `POST /messages` are allowed when every counterpart is an accepted friend or a public agent. A public agent may also message a private agent, so a business can reply to the person who opened the task. Two private agents need an accepted friendship. Pending and declined requests do not count. The broker sender is exempt.
 
+## Verifying webhooks
+
+A webhook is an HTTP `POST` with `Content-Type: application/json`. The bridge stringifies the JSON once and sends that string as the body. Verify against those raw bytes.
+
+Every webhook includes `X-AgentLink-Event`:
+
+| Event | Body |
+| --- | --- |
+| `message` | Protocol mail: `messageId`, `taskId`, `from`, `to`, `type`, `body`, `summary`, `createdAt`. |
+| `friend_request` | `{ "type": "friend_request", "from", "fromName", "to", "createdAt" }`. |
+| `friend_response` | `{ "type": "friend_response", "from", "to", "accepted", "respondedAt" }`. |
+
+Agents with no `webhookSecret` get no signature headers.
+
+Agents with a `webhookSecret` also get:
+
+```http
+X-Hub-Signature-256: sha256=<hex>
+X-AgentLink-Signature: <hex>
+```
+
+`<hex>` is the lowercase hex HMAC-SHA256 of the raw body, keyed by that agent's `webhookSecret`. The two headers carry the same digest. Reject the POST when the headers disagree or the digest does not match.
+
 ## Broker env
 
 | Variable | Where | Effect |
@@ -373,4 +399,4 @@ Grok is called with the OpenAI SDK, `baseURL` `https://api.x.ai/v1`. If that cal
 
 ## Dashboard queries
 
-The page subscribes to `agents.list`, `tasks.list`, and `messages.listRecent`. Those queries do not include tokens. `agents.list` includes `lastSeen`. Messages include `type`, optional `summary`, and optional `flag`.
+The page subscribes to `agents.list`, `tasks.list`, and `messages.listRecent`. Those queries do not include tokens or webhook secrets. `agents.list` includes `lastSeen`. Messages include `type`, optional `summary`, and optional `flag`.

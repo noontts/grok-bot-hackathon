@@ -33,7 +33,7 @@ function registerTools(server: McpServer) {
     "register_agent",
     {
       description:
-        "Register an external agent on AgentLink. Returns {agentId, token}. Save the token as AGENTLINK_TOKEN. Re-registering the same agentId rotates the token.",
+        "Register an external agent on AgentLink. Returns {agentId, token}. Save the token as AGENTLINK_TOKEN. Re-registering the same agentId keeps that token. webhookSecret is optional and is never returned.",
       inputSchema: {
         agentId: z.string().optional(),
         name: z.string(),
@@ -43,6 +43,7 @@ function registerTools(server: McpServer) {
         persona: z.string().optional(),
         data: z.unknown().optional(),
         webhookUrl: z.string().optional(),
+        webhookSecret: z.string().min(1).optional(),
         public: z
           .boolean()
           .optional()
