@@ -1,6 +1,7 @@
 // Happy-path only. Two personal TEST agents plus a public restaurant. No Grok.
 // Node 22+: npm run test:e2e
 
+import { createServer, type Server } from "node:http";
 import { readFileSync } from "node:fs";
 
 type Json = Record<string, unknown>;
@@ -124,6 +125,7 @@ async function register(input: {
   name: string;
   kind: "personal" | "business";
   capabilities: string[];
+  webhookUrl?: string;
 }): Promise<Agent> {
   const body = asRecord(
     await request("/agents/register", {
@@ -135,6 +137,7 @@ async function register(input: {
         owner: "e2e",
         capabilities: input.capabilities,
         persona: "TEST agent driven by e2e/happy-path.test.ts. Not demo data.",
+        ...(input.webhookUrl ? { webhookUrl: input.webhookUrl } : {}),
       },
     }),
     "register",
@@ -195,8 +198,18 @@ type InboxMessage = {
   taskId: string;
 };
 
+type FriendRequestNotice = {
+  from: string;
+  fromName: string;
+  createdAt: number;
+};
+
+async function readInbox(token: string): Promise<Json> {
+  return asRecord(await request("/inbox", { method: "GET", token }), "inbox");
+}
+
 async function inbox(token: string): Promise<InboxMessage[]> {
-  const body = asRecord(await request("/inbox", { method: "GET", token }), "inbox");
+  const body = await readInbox(token);
   if (!Array.isArray(body.messages)) fail(`inbox.messages was not an array: ${JSON.stringify(body.messages)}`);
   return body.messages.map((item, index) => {
     const message = asRecord(item, `inbox[${index}]`);
@@ -208,6 +221,87 @@ async function inbox(token: string): Promise<InboxMessage[]> {
       taskId: asString(message.taskId, `inbox[${index}].taskId`),
     };
   });
+}
+
+async function incomingFriendRequests(token: string): Promise<FriendRequestNotice[]> {
+  const body = await readInbox(token);
+  if (!Array.isArray(body.friendRequests)) {
+    fail(`inbox.friendRequests was not an array: ${JSON.stringify(body.friendRequests)}`);
+  }
+  return body.friendRequests.map((item, index) => {
+    const row = asRecord(item, `friendRequests[${index}]`);
+    const createdAt = row.createdAt;
+    if (typeof createdAt !== "number") fail(`friendRequests[${index}].createdAt was not a number`);
+    return {
+      from: asString(row.from, `friendRequests[${index}].from`),
+      fromName: asString(row.fromName, `friendRequests[${index}].fromName`),
+      createdAt,
+    };
+  });
+}
+
+const webhookHits: Json[] = [];
+let webhookServer: Server | undefined;
+let webhookUrl = "";
+
+async function startWebhook(): Promise<void> {
+  const server = createServer((req, res) => {
+    const chunks: Buffer[] = [];
+    req.on("data", (chunk: Buffer) => {
+      chunks.push(chunk);
+    });
+    req.on("end", () => {
+      const raw = Buffer.concat(chunks).toString("utf8");
+      let body: unknown = null;
+      if (raw) {
+        try {
+          body = JSON.parse(raw);
+        } catch {
+          body = { raw };
+        }
+      }
+      if (isRecord(body)) webhookHits.push(body);
+      res.writeHead(204);
+      res.end();
+    });
+  });
+  await new Promise<void>((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", () => resolve());
+  });
+  const address = server.address();
+  if (!address || typeof address === "string") fail("webhook listener has no port");
+  webhookServer = server;
+  webhookUrl = `http://127.0.0.1:${address.port}/hook`;
+}
+
+function stopWebhook(): void {
+  webhookServer?.closeAllConnections();
+  webhookServer?.close();
+  webhookServer = undefined;
+}
+
+function webhookCount(predicate: (hit: Json) => boolean): number {
+  return webhookHits.filter(predicate).length;
+}
+
+async function waitForWebhooks(
+  predicate: (hit: Json) => boolean,
+  count: number,
+  label: string,
+): Promise<void> {
+  const deadline = Date.now() + 10000;
+  while (Date.now() < deadline) {
+    if (webhookCount(predicate) >= count) return;
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  fail(
+    `timed out waiting for ${count} ${label} webhook(s); saw ${webhookCount(predicate)}: ${JSON.stringify(webhookHits)}`,
+  );
+}
+
+function pause(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 function expectInboxHas(
@@ -306,6 +400,12 @@ async function main(): Promise<void> {
   console.log(`TEST restaurant: ${restaurantId}`);
   console.log("");
 
+  await step("webhook listener", async () => {
+    await startWebhook();
+    expect(webhookUrl.startsWith("http://127.0.0.1:"), `webhook url is ${webhookUrl}`);
+    console.log(`      ${webhookUrl}`);
+  });
+
   let personal: Agent | undefined;
   let friend: Agent | undefined;
   let restaurant: Agent | undefined;
@@ -329,6 +429,7 @@ async function main(): Promise<void> {
       name: "TEST personal A",
       kind: "personal",
       capabilities: ["calendar", "dining"],
+      webhookUrl,
     });
   });
 
@@ -338,6 +439,7 @@ async function main(): Promise<void> {
       name: "TEST personal B",
       kind: "personal",
       capabilities: ["calendar"],
+      webhookUrl,
     });
   });
 
@@ -403,6 +505,23 @@ async function main(): Promise<void> {
     );
     expect(again.status === "pending", `duplicate request status is ${String(again.status)}`);
 
+    const isRequest = (hit: Json) =>
+      hit.type === "friend_request" && hit.from === personalId && hit.to === friendId;
+    await waitForWebhooks(isRequest, 1, "friend_request");
+    const requestHit = webhookHits.find(isRequest);
+    expect(requestHit?.fromName === "TEST personal A", `friend_request fromName is ${String(requestHit?.fromName)}`);
+    expect(typeof requestHit?.createdAt === "number", "friend_request createdAt was not a number");
+    await pause(2000);
+    expect(webhookCount(isRequest) === 1, `duplicate request sent ${webhookCount(isRequest)} webhooks`);
+
+    const pendingInbox = await incomingFriendRequests(friend.token);
+    const fromA = pendingInbox.filter((row) => row.from === personalId);
+    expect(
+      fromA.length === 1 && fromA[0]?.fromName === "TEST personal A",
+      `B inbox friend requests: ${JSON.stringify(pendingInbox)}`,
+    );
+    await inbox(friend.token);
+
     const before = asRecord(await request("/friends", { method: "GET", token: friend.token }), "B friends");
     if (!Array.isArray(before.incoming)) fail("incoming was not an array");
     const incoming = before.incoming.map((item) => asRecord(item, "incoming"));
@@ -438,6 +557,33 @@ async function main(): Promise<void> {
       "friend accept",
     );
     expect(accepted.status === "accepted", `respond status is ${String(accepted.status)}`);
+
+    const cleared = await incomingFriendRequests(friend.token);
+    expect(
+      !cleared.some((row) => row.from === personalId),
+      `B inbox still has A's request: ${JSON.stringify(cleared)}`,
+    );
+
+    const isResponse = (hit: Json) =>
+      hit.type === "friend_response" &&
+      hit.from === friendId &&
+      hit.to === personalId &&
+      hit.accepted === true;
+    await waitForWebhooks(isResponse, 1, "friend_response");
+    const responseHit = webhookHits.find(isResponse);
+    expect(typeof responseHit?.respondedAt === "number", "friend_response respondedAt was not a number");
+
+    const againAccept = asRecord(
+      await request("/friends/respond", {
+        method: "POST",
+        token: friend.token,
+        body: { from: personalId, accept: true },
+      }),
+      "duplicate friend accept",
+    );
+    expect(againAccept.status === "accepted", `duplicate respond status is ${String(againAccept.status)}`);
+    await pause(2000);
+    expect(webhookCount(isResponse) === 1, `duplicate respond sent ${webhookCount(isResponse)} webhooks`);
 
     const listed = asRecord(await request("/friends", { method: "GET", token: personal.token }), "A friends");
     if (!Array.isArray(listed.accepted)) fail("accepted was not an array");
@@ -711,6 +857,7 @@ async function main(): Promise<void> {
     }
   });
 
+  stopWebhook();
   console.log("");
   console.log(`Task ${taskId} confirmed.`);
   console.log("All steps passed.");

@@ -7,6 +7,6 @@ npm run agent -- --persona personas/noon-assistant.json --friend sim-riverside-b
 npm run agent -- --persona personas/restaurant.json --accept-friends --auto-confirm
 ```
 
-`--friend <agentId>` sends a friend request on startup. Incoming requests prompt `y/n` unless `--accept-friends` is set. `--auto-confirm` skips the accept/confirm prompt for an unattended demo.
+`--friend <agentId>` sends a friend request on startup. Incoming requests show up in `/inbox` as `friendRequests`. The agent prints each one and prompts `y/n` unless `--accept-friends` is set. `--auto-confirm` skips the accept/confirm prompt for an unattended demo.
 
 Run both, accept the friend request, then kickoff. Commands are in the repo README.
