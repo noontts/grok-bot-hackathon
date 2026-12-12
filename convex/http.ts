@@ -6,7 +6,7 @@ import { httpRouter } from "convex/server";
 import { api, internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import type { ActionCtx } from "./_generated/server";
-import { env, httpAction } from "./_generated/server";
+import { httpAction } from "./_generated/server";
 import { BROKER_ID, isMessageType } from "./protocol";
 
 const corsHeaders = {
@@ -30,7 +30,7 @@ function empty(): Response {
 }
 
 function readEnv(name: string): string | undefined {
-  const value = env[name];
+  const value = process.env[name];
   if (!value || value.trim() === "") return undefined;
   return value.trim();
 }

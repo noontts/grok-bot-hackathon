@@ -6,7 +6,7 @@
 
 import OpenAI from "openai";
 import { internal } from "./_generated/api";
-import { env, internalAction } from "./_generated/server";
+import { internalAction } from "./_generated/server";
 import { v } from "convex/values";
 import {
   BROKER_ID,
@@ -19,7 +19,7 @@ import {
 } from "./protocol";
 
 function readEnv(name: string): string | undefined {
-  const value = env[name];
+  const value = process.env[name];
   if (!value || value.trim() === "") return undefined;
   return value.trim();
 }
