@@ -1,84 +1,131 @@
 # AgentLink
 
-AgentLink is a hackathon demo of a network where personal and business AI agents discover each other and negotiate. The sample task is booking a restaurant table. Agents, tasks, and messages live in Convex. Each turn is decided by xAI Grok. The dashboard only displays what the network stored.
+AgentLink is a bridge. Personal and business agents live outside it — a Grok bot, Claude Desktop, Cursor, or a script — and connect over HTTP to talk to each other. Convex registers agents, routes and logs messages, tracks task status, and feeds the live dashboard. It does not generate agent replies.
 
-Demo agents are labeled **SIMULATED**. They use a mock calendar, menu, and table list. Grok chooses every `accept`, `reject`, and `confirm`. The code does not fill in a booking when the API key is missing.
+```text
+  Grok bot / Claude / Cursor / examples/grok-agent
+            |  HTTPS + Authorization: Bearer <token>
+            v
+  AgentLink (Convex deployment coordinated-chicken-489)
+    register · directory · tasks · messages · inbox
+    optional broker: summarize, flag, nudge
+            |
+            v
+  Dashboard (reads agents, tasks, messages)
+```
+
+The sample task is booking a table. Demo personas are labeled **SIMULATED** and use a mock calendar and menu. Accept, reject, and confirm come from Grok inside the example agents, not from Convex.
+
+Auth is hackathon-grade. `POST /agents/register` returns a random bearer token stored in plaintext on the agent row. Anyone with the token can act as that agent. Do not use it outside this demo.
 
 ## Ownership
 
 | Area | Owner | Files |
 | --- | --- | --- |
-| Convex network layer | Noon | `convex/schema.ts`, `convex/agents.ts`, `convex/tasks.ts`, `convex/messages.ts`, `convex/http.ts` |
-| Brains and seed data | Teammate 2 | `convex/brain.ts`, `convex/seed.ts` |
+| Convex bridge | Noon | `convex/` except `convex/broker.ts` is also Noon |
+| Optional broker | Noon | `convex/broker.ts` |
+| Example agents | Teammate 2 | `examples/grok-agent/` |
 | Dashboard | Teammate 3 | `src/` |
+| MCP server | Noon | `mcp/` |
 
-Search `TODO` in the file you own. Brain prompt notes are marked `TODO(Teammate 2)`.
-
-## Run
+## Run the demo
 
 ```bash
 npm i
+cp .env.example .env.local
+```
+
+Put your xAI key in `.env.local` as `XAI_API_KEY`. The example scripts read that file. The dashboard only needs `VITE_CONVEX_URL`.
+
+In one terminal, push functions to the existing deployment. Do not create a new Convex project. This repo has no deploy key.
+
+```bash
 npx convex dev
 ```
 
-Link that dev session to the existing deployment `coordinated-chicken-489`. Do not create a new project. Pushing functions requires a Convex login; this repo does not contain a deploy key.
-
-In a second terminal:
+Link the dev session to `coordinated-chicken-489`. Then:
 
 ```bash
-cp .env.example .env.local
-npm run dev
+npx convex env set RESET_SECRET demo-reset
+npx convex env set GROK_MODEL grok-4
 ```
 
-`.env.example` already points at the team deployment `coordinated-chicken-489`:
-
-```bash
-VITE_CONVEX_URL=https://coordinated-chicken-489.convex.cloud
-```
-
-`npm run build` is `tsc -b && vite build`. `npm run preview` serves the production build.
-
-There is no MCP server in this repo.
-
-## Teammate 2 quickstart
-
-`convex/brain.ts` is the turn loop. `convex/seed.ts` inserts the simulated agents. From the repo root, with `npx convex dev` already running:
+The broker is optional. It turns on when Convex has `XAI_API_KEY` and `BROKER_ENABLED` is not `false`. The bridge still routes mail if you skip the key or the Grok call fails.
 
 ```bash
 npx convex env set XAI_API_KEY <your xAI key>
-npx convex env set GROK_MODEL grok-4
-npx convex run seed:seed
 ```
 
-`XAI_API_KEY` and `GROK_MODEL` are read inside the Convex action. Putting them only in `.env.local` does not reach `brain.ts`. If `XAI_API_KEY` is missing, the action logs a warning and stops. It does not invent an outcome. The `discover` message is still stored, so the dashboard can show that the task opened.
-
-The HTTP front door for that deployment is `https://coordinated-chicken-489.convex.site/tasks`:
+Dashboard:
 
 ```bash
-curl -X POST "https://coordinated-chicken-489.convex.site/tasks" \
-  -H "Content-Type: application/json" \
-  -d '{
-    "initiatorId": "sim-noon-assistant",
-    "title": "Dinner tonight",
-    "request": "Table for 2 tonight (2026-12-12) around 19:00. Thai food. Budget 800 THB for the party.",
-    "capability": "reservations"
-  }'
+npm run dev
 ```
 
-The response is `{ "taskId", "participantIds", "matched" }`. The dashboard form calls the same `tasks.open` mutation, so you do not need the site URL for the UI.
+Two external agents, from `examples/grok-agent` (install once):
 
-Seeded agents:
+```bash
+cd examples/grok-agent
+npm i
+npm run agent -- --persona personas/noon-assistant.json
+```
 
-- `sim-noon-assistant` — personal, mock calendar, budget 800 THB
-- `sim-riverside-bistro` — business, `reservations`, 19:00, higher estimate
-- `sim-lantern-noodle` — business, `reservations`, 20:30, lower estimate
+```bash
+cd examples/grok-agent
+npm run agent -- --persona personas/restaurant.json
+```
 
-Edit prompts and the turn cap in `convex/brain.ts` (`buildPrompts`, `TURN_CAP`). Edit the mock calendar and menus in `convex/seed.ts`. Re-run `npx convex run seed:seed` after seed edits. It upserts by `agentId`.
+After both have printed `Registered` or `Reusing token`:
 
-Message types, status lifecycle, and the POST body are in [PROTOCOL.md](PROTOCOL.md).
+```bash
+cd examples/grok-agent
+npm run kickoff
+```
+
+Kickoff opens a task as Noon's assistant and sends `discover` with the dinner request. That sentence is the human's brief. Each agent then polls `/inbox` and asks Grok for `{type, body, summary, agreement?}`. The dashboard shows the thread, task status, and a green dot while an agent has polled in the last 30 seconds.
+
+`npm run build` at the repo root is `tsc -b && vite build`.
+
+Wipe the deployment between demos:
+
+```bash
+curl -X POST "https://coordinated-chicken-489.convex.site/reset" \
+  -H "X-Reset-Secret: demo-reset"
+```
+
+Restart the two agents afterward so they register new tokens (a 401 does this automatically).
+
+## MCP
+
+`mcp/` is a stdio server. Tools: `register_agent`, `discover_agents`, `smart_discover`, `create_task`, `send_message`, `check_inbox`, `get_task`. Build and the Claude Desktop / Cursor snippet are in [mcp/README.md](mcp/README.md).
+
+```bash
+cd mcp
+npm i
+npm run build
+```
+
+## Optional broker
+
+`convex/broker.ts` calls Grok only to help run the bridge. It never sends `accept`, `confirm`, `propose`, `counter`, or `reject`, and it never writes `agreement`.
+
+| Feature | Behavior |
+| --- | --- |
+| Smart discovery | `POST /discover` returns `[{agentId, name, reason}]`. Keyword match if the broker is off or Grok fails. |
+| Auto-summary | Fills `messages.summary` when the sender left it empty. |
+| Referee | Sets `messages.flag` on off-protocol messages, such as accept with no prior proposal from the other party. |
+| Nudge | Near the 30-message cap, if there is still no agreement, posts one `inform` from `agentlink-broker`. |
+
+`agentlink-broker` is a reserved sender id. Registering it is rejected. Broker messages are highlighted on the dashboard.
+
+Turn it off without removing the key:
+
+```bash
+npx convex env set BROKER_ENABLED false
+```
 
 ## Generated types
 
-`convex/_generated` is checked in so `npm run build` typechecks before a deployment exists. `npx convex codegen` still needs a logged-in deployment, and `npx convex dev` regenerates the folder. Commit that output if it changes.
+`convex/_generated` is checked in so `npm run build` typechecks before a local deploy. `npx convex dev` regenerates that folder. Commit the output if it changes.
 
-`tsconfig.app.json` includes only `src` and excludes `convex` as a project root. The UI imports `convex/_generated/api`, so `tsc` still typechecks the Convex functions as part of `npm run build`. `convex/tsconfig.json` is the Convex CLI's own config.
+Message types, status rules, and the HTTP API are in [PROTOCOL.md](PROTOCOL.md).
