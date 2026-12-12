@@ -2,6 +2,7 @@
 // Message mail and friend notifications share this POST. Failures are logged.
 
 import { internal } from "./_generated/api";
+import type { ActionCtx } from "./_generated/server";
 import { internalAction } from "./_generated/server";
 import { v } from "convex/values";
 
@@ -21,7 +22,31 @@ const friendResponseBody = v.object({
   respondedAt: v.number(),
 });
 
-async function postJson(webhookUrl: string, body: unknown, label: string): Promise<void> {
+async function recordWebhookFailure(
+  ctx: ActionCtx,
+  detail: string,
+  meta: { agentId?: string; taskId?: string },
+): Promise<void> {
+  try {
+    await ctx.runMutation(internal.events.record, {
+      kind: "webhook",
+      severity: "error",
+      detail,
+      ...(meta.agentId ? { agentId: meta.agentId } : {}),
+      ...(meta.taskId ? { taskId: meta.taskId } : {}),
+    });
+  } catch (error) {
+    console.warn("event record failed", error);
+  }
+}
+
+async function postJson(
+  ctx: ActionCtx,
+  webhookUrl: string,
+  body: unknown,
+  label: string,
+  meta: { agentId?: string; taskId?: string },
+): Promise<void> {
   try {
     const response = await fetch(webhookUrl, {
       method: "POST",
@@ -31,9 +56,12 @@ async function postJson(webhookUrl: string, body: unknown, label: string): Promi
     });
     if (!response.ok) {
       console.warn(`webhook ${webhookUrl} returned ${response.status} for ${label}`);
+      await recordWebhookFailure(ctx, `Webhook returned ${response.status} for ${label}`, meta);
     }
   } catch (error) {
     console.warn(`webhook delivery failed for ${label}`, error);
+    const reason = error instanceof Error ? error.name : "Error";
+    await recordWebhookFailure(ctx, `Webhook delivery failed for ${label} (${reason})`, meta);
   }
 }
 
@@ -44,7 +72,10 @@ export const deliver = internalAction({
       messageId: args.messageId,
     });
     if (!delivery) return;
-    await postJson(delivery.webhookUrl, delivery.body, args.messageId);
+    await postJson(ctx, delivery.webhookUrl, delivery.body, args.messageId, {
+      agentId: delivery.agentId,
+      taskId: delivery.taskId,
+    });
   },
 });
 
@@ -54,7 +85,7 @@ export const notify = internalAction({
     label: v.string(),
     body: v.union(friendRequestBody, friendResponseBody),
   },
-  handler: async (_ctx, args) => {
-    await postJson(args.webhookUrl, args.body, args.label);
+  handler: async (ctx, args) => {
+    await postJson(ctx, args.webhookUrl, args.body, args.label, { agentId: args.body.to });
   },
 });

@@ -10,9 +10,11 @@
 
 import type * as agents from "../agents.js";
 import type * as broker from "../broker.js";
+import type * as events from "../events.js";
 import type * as friends from "../friends.js";
 import type * as http from "../http.js";
 import type * as messages from "../messages.js";
+import type * as monitor from "../monitor.js";
 import type * as protocol from "../protocol.js";
 import type * as reset from "../reset.js";
 import type * as tasks from "../tasks.js";
@@ -27,9 +29,11 @@ import type {
 declare const fullApi: ApiFromModules<{
   agents: typeof agents;
   broker: typeof broker;
+  events: typeof events;
   friends: typeof friends;
   http: typeof http;
   messages: typeof messages;
+  monitor: typeof monitor;
   protocol: typeof protocol;
   reset: typeof reset;
   tasks: typeof tasks;

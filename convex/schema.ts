@@ -35,6 +35,10 @@ export const taskStatus = v.union(
 
 export const agentKind = v.union(v.literal("personal"), v.literal("business"));
 
+export const agentVia = v.union(v.literal("http"), v.literal("mcp"));
+
+export const eventSeverity = v.union(v.literal("info"), v.literal("warn"), v.literal("error"));
+
 export default defineSchema({
   agents: defineTable({
     agentId: v.string(),
@@ -53,6 +57,8 @@ export default defineSchema({
     lastSeen: v.optional(v.number()),
     // Businesses default to true at register when omitted. Personal agents default to false.
     public: v.optional(v.boolean()),
+    // Set from X-AgentLink-Client on register. Absent on rows written before the field existed.
+    via: v.optional(agentVia),
   })
     .index("by_agentId", ["agentId"])
     .index("by_token", ["token"]),
@@ -103,4 +109,14 @@ export default defineSchema({
     .index("by_from_and_to", ["fromAgentId", "toAgentId"])
     .index("by_from_and_status", ["fromAgentId", "status"])
     .index("by_to_and_status", ["toAgentId", "status"]),
+
+  // Operator log. Inserts are best-effort and must not change the request that recorded them.
+  events: defineTable({
+    kind: v.string(),
+    severity: eventSeverity,
+    agentId: v.optional(v.string()),
+    taskId: v.optional(v.string()),
+    detail: v.string(),
+    at: v.number(),
+  }).index("by_at", ["at"]),
 });

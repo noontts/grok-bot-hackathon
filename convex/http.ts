@@ -7,12 +7,15 @@ import { api, internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import type { ActionCtx } from "./_generated/server";
 import { httpAction } from "./_generated/server";
+import { noteEvent, type EventSeverity } from "./events";
+import { MONITOR_HTML } from "./monitor";
 import { BROKER_ID, isMessageType } from "./protocol";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
-  "Access-Control-Allow-Headers": "Content-Type, Accept, Authorization, X-Reset-Secret",
+  "Access-Control-Allow-Headers":
+    "Content-Type, Accept, Authorization, X-Reset-Secret, X-AgentLink-Client",
   "Access-Control-Max-Age": "86400",
 };
 
@@ -66,17 +69,66 @@ function httpUrl(value: string): boolean {
   }
 }
 
-async function readJson(
+type EventHint = { agentId?: string; taskId?: string };
+
+function classifyRejection(
+  status: number,
+  error: string,
+): { kind: string; severity: EventSeverity } | null {
+  if (error.startsWith("Message cap")) return { kind: "turn_cap", severity: "error" };
+  if (status === 401) return { kind: "auth", severity: "error" };
+  if (error.startsWith("Unknown agent")) return { kind: "unknown_recipient", severity: "warn" };
+  if (error === "Sender is not a participant" || error === "Recipient is not a participant") {
+    return { kind: "not_participant", severity: "warn" };
+  }
+  if (status === 403 && error.includes("not an accepted friend")) {
+    return { kind: "friend_gate", severity: "warn" };
+  }
+  if (status === 400) return { kind: "bad_payload", severity: "warn" };
+  return null;
+}
+
+function registeredVia(request: Request): "http" | "mcp" {
+  const header = request.headers.get("X-AgentLink-Client");
+  if (header && header.trim().toLowerCase() === "mcp") return "mcp";
+  return "http";
+}
+
+// Records the rejection, then returns the same JSON the route returned before events existed.
+async function reject(
+  ctx: ActionCtx,
   request: Request,
+  status: number,
+  error: string,
+  extra?: EventHint,
+): Promise<Response> {
+  const classified = classifyRejection(status, error);
+  if (classified) {
+    const path = new URL(request.url).pathname;
+    await noteEvent(ctx, {
+      kind: classified.kind,
+      severity: classified.severity,
+      detail: `${error} (${request.method} ${path})`,
+      ...(extra?.agentId ? { agentId: extra.agentId } : {}),
+      ...(extra?.taskId ? { taskId: extra.taskId } : {}),
+    });
+  }
+  return json({ error }, status);
+}
+
+async function readJson(
+  ctx: ActionCtx,
+  request: Request,
+  extra?: EventHint,
 ): Promise<{ ok: true; value: Record<string, unknown> } | { ok: false; response: Response }> {
   let payload: unknown;
   try {
     payload = await request.json();
   } catch {
-    return { ok: false, response: json({ error: "Expected JSON body" }, 400) };
+    return { ok: false, response: await reject(ctx, request, 400, "Expected JSON body", extra) };
   }
   if (!isRecord(payload)) {
-    return { ok: false, response: json({ error: "Body must be a JSON object" }, 400) };
+    return { ok: false, response: await reject(ctx, request, 400, "Body must be a JSON object", extra) };
   }
   return { ok: true, value: payload };
 }
@@ -86,7 +138,7 @@ async function optionalAgent(ctx: ActionCtx, request: Request) {
   if (!token) return { agent: null } as const;
   const agent = await ctx.runQuery(internal.agents.getByToken, { token });
   if (!agent) {
-    return { error: json({ error: "Invalid token" }, 401) } as const;
+    return { error: await reject(ctx, request, 401, "Invalid token") } as const;
   }
   await ctx.runMutation(internal.agents.touch, { agentId: agent.agentId });
   return { agent } as const;
@@ -95,11 +147,11 @@ async function optionalAgent(ctx: ActionCtx, request: Request) {
 async function requireAgent(ctx: ActionCtx, request: Request) {
   const token = bearer(request);
   if (!token) {
-    return { error: json({ error: "Missing bearer token" }, 401) } as const;
+    return { error: await reject(ctx, request, 401, "Missing bearer token") } as const;
   }
   const agent = await ctx.runQuery(internal.agents.getByToken, { token });
   if (!agent) {
-    return { error: json({ error: "Invalid token" }, 401) } as const;
+    return { error: await reject(ctx, request, 401, "Invalid token") } as const;
   }
   await ctx.runMutation(internal.agents.touch, { agentId: agent.agentId });
   return { agent } as const;
@@ -125,6 +177,9 @@ options("/friends");
 options("/friends/request");
 options("/friends/respond");
 options("/reset");
+options("/monitor");
+options("/monitor/data");
+options("/events");
 
 http.route({
   pathPrefix: "/tasks/",
@@ -136,44 +191,44 @@ http.route({
   path: "/agents/register",
   method: "POST",
   handler: httpAction(async (ctx, request) => {
-    const parsed = await readJson(request);
+    const parsed = await readJson(ctx, request);
     if (!parsed.ok) return parsed.response;
     const body = parsed.value;
 
     const name = requiredString(body, "name");
-    if (!name.ok) return json({ error: name.error }, 400);
+    if (!name.ok) return reject(ctx, request, 400, name.error);
     const owner = requiredString(body, "owner");
-    if (!owner.ok) return json({ error: owner.error }, 400);
+    if (!owner.ok) return reject(ctx, request, 400, owner.error);
     const kind = body.kind;
     if (kind !== "personal" && kind !== "business") {
-      return json({ error: "kind must be personal or business" }, 400);
+      return reject(ctx, request, 400, "kind must be personal or business");
     }
     if (!Array.isArray(body.capabilities) || body.capabilities.some((item) => typeof item !== "string")) {
-      return json({ error: "capabilities must be an array of strings" }, 400);
+      return reject(ctx, request, 400, "capabilities must be an array of strings");
     }
     const capabilities = body.capabilities.map((item) => item.trim()).filter(Boolean);
 
     let agentId: string | undefined;
     if (body.agentId !== undefined) {
       if (typeof body.agentId !== "string" || !AGENT_ID_PATTERN.test(body.agentId.trim())) {
-        return json({ error: "agentId must be 1-64 letters, numbers, _ or -" }, 400);
+        return reject(ctx, request, 400, "agentId must be 1-64 letters, numbers, _ or -");
       }
       agentId = body.agentId.trim();
       if (agentId === BROKER_ID) {
-        return json({ error: "agentId is reserved" }, 400);
+        return reject(ctx, request, 400, "agentId is reserved");
       }
     }
 
     let persona: string | undefined;
     if (body.persona !== undefined) {
-      if (typeof body.persona !== "string") return json({ error: "persona must be a string" }, 400);
+      if (typeof body.persona !== "string") return reject(ctx, request, 400, "persona must be a string");
       persona = body.persona;
     }
 
     let isPublic: boolean | undefined;
     if (body.public !== undefined) {
       if (typeof body.public !== "boolean") {
-        return json({ error: "public must be a boolean" }, 400);
+        return reject(ctx, request, 400, "public must be a boolean");
       }
       isPublic = body.public;
     }
@@ -181,11 +236,11 @@ http.route({
     let webhookUrl: string | undefined;
     if (body.webhookUrl !== undefined) {
       if (typeof body.webhookUrl !== "string") {
-        return json({ error: "webhookUrl must be a string" }, 400);
+        return reject(ctx, request, 400, "webhookUrl must be a string");
       }
       const trimmed = body.webhookUrl.trim();
       if (trimmed !== "" && !httpUrl(trimmed)) {
-        return json({ error: "webhookUrl must be an http(s) URL" }, 400);
+        return reject(ctx, request, 400, "webhookUrl must be an http(s) URL");
       }
       webhookUrl = trimmed;
     }
@@ -200,6 +255,7 @@ http.route({
       ...(body.data !== undefined ? { data: body.data } : {}),
       ...(webhookUrl !== undefined ? { webhookUrl } : {}),
       ...(isPublic !== undefined ? { public: isPublic } : {}),
+      via: registeredVia(request),
     });
     return json(registered, 200);
   }),
@@ -231,19 +287,20 @@ http.route({
   handler: httpAction(async (ctx, request) => {
     const auth = await requireAgent(ctx, request);
     if ("error" in auth && auth.error) return auth.error;
-    const parsed = await readJson(request);
+    const who = { agentId: auth.agent.agentId };
+    const parsed = await readJson(ctx, request, who);
     if (!parsed.ok) return parsed.response;
     const title = requiredString(parsed.value, "title");
-    if (!title.ok) return json({ error: title.error }, 400);
+    if (!title.ok) return reject(ctx, request, 400, title.error, who);
     const taskRequest = requiredString(parsed.value, "request");
-    if (!taskRequest.ok) return json({ error: taskRequest.error }, 400);
+    if (!taskRequest.ok) return reject(ctx, request, 400, taskRequest.error, who);
     const participantIds = parsed.value.participantIds;
     if (
       !Array.isArray(participantIds) ||
       participantIds.length === 0 ||
       participantIds.some((item) => typeof item !== "string" || item.trim() === "")
     ) {
-      return json({ error: "participantIds must be a non-empty array of strings" }, 400);
+      return reject(ctx, request, 400, "participantIds must be a non-empty array of strings", who);
     }
 
     const created = await ctx.runMutation(internal.tasks.createFor, {
@@ -252,7 +309,7 @@ http.route({
       initiatorId: auth.agent.agentId,
       participantIds: participantIds.map((item) => item.trim()),
     });
-    if (!created.ok) return json({ error: created.error }, created.httpStatus);
+    if (!created.ok) return reject(ctx, request, created.httpStatus, created.error, who);
     return json({ taskId: created.taskId, participantIds: created.participantIds }, 200);
   }),
 });
@@ -263,31 +320,34 @@ http.route({
   handler: httpAction(async (ctx, request) => {
     const auth = await requireAgent(ctx, request);
     if ("error" in auth && auth.error) return auth.error;
-    const parsed = await readJson(request);
+    const who = { agentId: auth.agent.agentId };
+    const parsed = await readJson(ctx, request, who);
     if (!parsed.ok) return parsed.response;
     const body = parsed.value;
     const taskId = requiredString(body, "taskId");
-    if (!taskId.ok) return json({ error: taskId.error }, 400);
+    if (!taskId.ok) return reject(ctx, request, 400, taskId.error, who);
     const to = requiredString(body, "to");
-    if (!to.ok) return json({ error: to.error }, 400);
+    if (!to.ok) return reject(ctx, request, 400, to.error, who);
     const type = requiredString(body, "type");
-    if (!type.ok) return json({ error: type.error }, 400);
+    if (!type.ok) return reject(ctx, request, 400, type.error, who);
     if (!isMessageType(type.value)) {
-      return json({ error: "type must be one of the 8 protocol types" }, 400);
+      return reject(ctx, request, 400, "type must be one of the 8 protocol types", who);
     }
     const text = requiredString(body, "body");
-    if (!text.ok) return json({ error: text.error }, 400);
+    if (!text.ok) return reject(ctx, request, 400, text.error, who);
 
     let summary: string | undefined;
     if (body.summary !== undefined && body.summary !== null) {
-      if (typeof body.summary !== "string") return json({ error: "summary must be a string" }, 400);
+      if (typeof body.summary !== "string") {
+        return reject(ctx, request, 400, "summary must be a string", who);
+      }
       if (body.summary.trim() !== "") summary = body.summary.trim();
     }
 
     let agreement: unknown;
     if (body.agreement !== undefined && body.agreement !== null) {
       if (!isRecord(body.agreement)) {
-        return json({ error: "agreement must be a JSON object" }, 400);
+        return reject(ctx, request, 400, "agreement must be a JSON object", who);
       }
       agreement = body.agreement;
     }
@@ -302,11 +362,16 @@ http.route({
         ...(summary ? { summary } : {}),
         ...(agreement !== undefined ? { agreement } : {}),
       });
-      if (!result.ok) return json({ error: result.error }, result.httpStatus);
+      if (!result.ok) {
+        return reject(ctx, request, result.httpStatus, result.error, {
+          agentId: auth.agent.agentId,
+          taskId: taskId.value,
+        });
+      }
       return json({ messageId: result.messageId, status: result.status }, 200);
     } catch (error) {
       const message = error instanceof Error ? error.message : "Invalid taskId";
-      return json({ error: message }, 400);
+      return reject(ctx, request, 400, message, { agentId: auth.agent.agentId, taskId: taskId.value });
     }
   }),
 });
@@ -323,7 +388,9 @@ http.route({
     if (sinceParam !== null && sinceParam !== "") {
       const parsed = Number(sinceParam);
       if (!Number.isFinite(parsed) || parsed < 0) {
-        return json({ error: "since must be a timestamp in milliseconds" }, 400);
+        return reject(ctx, request, 400, "since must be a timestamp in milliseconds", {
+          agentId: auth.agent.agentId,
+        });
       }
       since = parsed;
     }
@@ -345,7 +412,7 @@ http.route({
     const pathname = new URL(request.url).pathname;
     const match = pathname.match(/\/tasks\/([^/]+)\/?$/);
     const taskId = match?.[1] ? decodeURIComponent(match[1]) : "";
-    if (!taskId) return json({ error: "task id is required" }, 400);
+    if (!taskId) return reject(ctx, request, 400, "task id is required");
     const loaded = await ctx.runQuery(internal.tasks.load, { taskId });
     if (!loaded) return json({ error: "Task not found" }, 404);
     return json(loaded, 200);
@@ -358,10 +425,11 @@ http.route({
   handler: httpAction(async (ctx, request) => {
     const auth = await requireAgent(ctx, request);
     if ("error" in auth && auth.error) return auth.error;
-    const parsed = await readJson(request);
+    const who = { agentId: auth.agent.agentId };
+    const parsed = await readJson(ctx, request, who);
     if (!parsed.ok) return parsed.response;
     const taskRequest = requiredString(parsed.value, "request");
-    if (!taskRequest.ok) return json({ error: taskRequest.error }, 400);
+    if (!taskRequest.ok) return reject(ctx, request, 400, taskRequest.error, who);
 
     const agents = await ctx.runQuery(internal.agents.listVisible, {
       viewerId: auth.agent.agentId,
@@ -389,15 +457,16 @@ http.route({
   handler: httpAction(async (ctx, request) => {
     const auth = await requireAgent(ctx, request);
     if ("error" in auth && auth.error) return auth.error;
-    const parsed = await readJson(request);
+    const who = { agentId: auth.agent.agentId };
+    const parsed = await readJson(ctx, request, who);
     if (!parsed.ok) return parsed.response;
     const to = requiredString(parsed.value, "to");
-    if (!to.ok) return json({ error: to.error }, 400);
+    if (!to.ok) return reject(ctx, request, 400, to.error, who);
     const result = await ctx.runMutation(internal.friends.request, {
       fromAgentId: auth.agent.agentId,
       toAgentId: to.value,
     });
-    if (!result.ok) return json({ error: result.error }, result.httpStatus);
+    if (!result.ok) return reject(ctx, request, result.httpStatus, result.error, who);
     return json(result.friendship, 200);
   }),
 });
@@ -408,19 +477,20 @@ http.route({
   handler: httpAction(async (ctx, request) => {
     const auth = await requireAgent(ctx, request);
     if ("error" in auth && auth.error) return auth.error;
-    const parsed = await readJson(request);
+    const who = { agentId: auth.agent.agentId };
+    const parsed = await readJson(ctx, request, who);
     if (!parsed.ok) return parsed.response;
     const from = requiredString(parsed.value, "from");
-    if (!from.ok) return json({ error: from.error }, 400);
+    if (!from.ok) return reject(ctx, request, 400, from.error, who);
     if (typeof parsed.value.accept !== "boolean") {
-      return json({ error: "accept must be a boolean" }, 400);
+      return reject(ctx, request, 400, "accept must be a boolean", who);
     }
     const result = await ctx.runMutation(internal.friends.respond, {
       agentId: auth.agent.agentId,
       fromAgentId: from.value,
       accept: parsed.value.accept,
     });
-    if (!result.ok) return json({ error: result.error }, result.httpStatus);
+    if (!result.ok) return reject(ctx, request, result.httpStatus, result.error, who);
     return json(result.friendship, 200);
   }),
 });
@@ -445,9 +515,72 @@ http.route({
     const secret = readEnv("RESET_SECRET");
     if (!secret) return json({ error: "RESET_SECRET is not configured" }, 404);
     const provided = request.headers.get("X-Reset-Secret") ?? "";
-    if (provided !== secret) return json({ error: "Invalid reset secret" }, 401);
+    if (provided !== secret) return reject(ctx, request, 401, "Invalid reset secret");
     const counts = await ctx.runMutation(internal.reset.wipe, {});
     return json({ ok: true, ...counts }, 200);
+  }),
+});
+
+http.route({
+  path: "/monitor",
+  method: "GET",
+  handler: httpAction(async () => {
+    return new Response(MONITOR_HTML, {
+      status: 200,
+      headers: {
+        ...corsHeaders,
+        "Content-Type": "text/html; charset=utf-8",
+        "Cache-Control": "no-store",
+      },
+    });
+  }),
+});
+
+http.route({
+  path: "/monitor/data",
+  method: "GET",
+  handler: httpAction(async (ctx) => {
+    const payload = await ctx.runQuery(internal.monitor.snapshot, {});
+    const response = json(payload, 200);
+    response.headers.set("Cache-Control", "no-store");
+    return response;
+  }),
+});
+
+http.route({
+  path: "/events",
+  method: "POST",
+  handler: httpAction(async (ctx, request) => {
+    const auth = await requireAgent(ctx, request);
+    if ("error" in auth && auth.error) return auth.error;
+    const who = { agentId: auth.agent.agentId };
+    const parsed = await readJson(ctx, request, who);
+    if (!parsed.ok) return parsed.response;
+    const kind = requiredString(parsed.value, "kind");
+    if (!kind.ok) return reject(ctx, request, 400, kind.error, who);
+    const detail = requiredString(parsed.value, "detail");
+    if (!detail.ok) return reject(ctx, request, 400, detail.error, who);
+    let taskId: string | undefined;
+    if (parsed.value.taskId !== undefined && parsed.value.taskId !== null) {
+      if (typeof parsed.value.taskId !== "string" || parsed.value.taskId.trim() === "") {
+        return reject(ctx, request, 400, "taskId must be a string", who);
+      }
+      taskId = parsed.value.taskId.trim();
+    }
+    try {
+      const recorded = await ctx.runMutation(internal.events.record, {
+        kind: kind.value,
+        severity: "error",
+        detail: detail.value,
+        agentId: auth.agent.agentId,
+        ...(taskId ? { taskId } : {}),
+      });
+      if (!recorded.ok) return json({ error: "Could not record event" }, 500);
+    } catch (error) {
+      console.warn("agent event record failed", error);
+      return json({ error: "Could not record event" }, 500);
+    }
+    return json({ ok: true }, 200);
   }),
 });
 

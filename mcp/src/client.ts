@@ -33,7 +33,10 @@ export async function agentLink(path: string, options: CallOptions): Promise<unk
     if (value) url.searchParams.set(key, value);
   }
 
-  const headers: Record<string, string> = { Accept: "application/json" };
+  const headers: Record<string, string> = {
+    Accept: "application/json",
+    "X-AgentLink-Client": "mcp",
+  };
   if (options.body !== undefined) headers["Content-Type"] = "application/json";
   if (options.auth !== false) {
     const token = process.env.AGENTLINK_TOKEN?.trim();
