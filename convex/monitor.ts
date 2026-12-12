@@ -177,61 +177,105 @@ export const MONITOR_HTML = `<!DOCTYPE html>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>AgentLink ops</title>
 <style>
-:root { color-scheme: dark; --bg:#0b0e13; --line:#243041; --text:#d7dde6; --muted:#8b98a8; --green:#3dd68c; --amber:#e6b450; --red:#f07178; }
+:root { color-scheme: dark; --bg:#07090d; --panel:#12171f; --line:#2a3848; --text:#e7edf4; --muted:#93a0b0; --green:#3dd68c; --amber:#e6b450; --red:#f07178; --blue:#7ecbff; --personal:#7ecbff; --business:#e6b450; }
 * { box-sizing: border-box; }
-html, body { margin:0; background:var(--bg); color:var(--text); font:12px/1.35 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
-body { padding:10px 12px 28px; }
-header { display:flex; gap:16px; align-items:baseline; justify-content:space-between; border-bottom:1px solid var(--line); padding-bottom:8px; }
-.brand { font-weight:700; letter-spacing:.14em; }
+html, body { margin:0; background:var(--bg); color:var(--text); font:16px/1.4 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+body { padding:16px 18px 36px; }
+header { display:flex; gap:16px; align-items:baseline; justify-content:space-between; }
+.brand { font-weight:800; letter-spacing:.16em; font-size:18px; }
 .brand span { color:var(--green); }
-#stats, #clock { color:var(--muted); white-space:nowrap; }
-h2 { margin:14px 0 4px; font-size:11px; letter-spacing:.12em; text-transform:uppercase; color:var(--muted); font-weight:600; }
-.legend, .counts { margin:0 0 6px; color:var(--muted); }
-.filters { display:flex; gap:12px; align-items:center; margin:0 0 6px; color:var(--muted); }
-select { background:#10151c; color:var(--text); border:1px solid var(--line); font:inherit; padding:2px 4px; max-width:280px; }
-.wrap { overflow-x:auto; border:1px solid var(--line); }
-table { width:100%; border-collapse:collapse; }
-th { text-align:left; color:var(--muted); font-weight:600; font-size:10px; letter-spacing:.06em; text-transform:uppercase; padding:3px 6px; border-bottom:1px solid var(--line); white-space:nowrap; }
-td { padding:3px 6px; border-bottom:1px solid #1a2230; white-space:nowrap; vertical-align:top; }
-td.clip { max-width:280px; overflow:hidden; text-overflow:ellipsis; }
+#clock { color:var(--muted); font-size:18px; }
+#clock.err { color:var(--red); }
+h2 { margin:18px 0 8px; font-size:13px; letter-spacing:.14em; text-transform:uppercase; color:var(--muted); font-weight:700; }
+.kpis { display:grid; grid-template-columns:repeat(5, minmax(0, 1fr)); gap:12px; margin-top:14px; }
+.kpi { background:var(--panel); border:1px solid var(--line); border-radius:14px; padding:14px 16px 12px; min-height:118px; }
+.kpi .n { font-size:52px; font-weight:800; line-height:.95; letter-spacing:-.04em; }
+.kpi .l { margin-top:8px; font-size:15px; font-weight:700; letter-spacing:.08em; text-transform:uppercase; }
+.kpi .s { color:var(--muted); font-size:13px; margin-top:2px; }
+.kpi.good { border-color:#1f6b45; }
+.kpi.good .n { color:var(--green); }
+.kpi.alert { border-color:#8a3038; }
+.kpi.alert .n { color:var(--red); }
+.hero { display:grid; grid-template-columns:1.35fr .75fr; gap:14px; align-items:stretch; }
+.graph, .deal { background:var(--panel); border:1px solid var(--line); border-radius:14px; min-height:320px; }
+.graph svg { width:100%; height:340px; display:block; }
+.legend, .counts { margin:0 0 8px; color:var(--muted); font-size:14px; }
+.swatch { display:inline-block; width:12px; height:12px; border-radius:50%; margin:0 6px 0 10px; vertical-align:middle; }
+.swatch.personal { background:var(--personal); margin-left:0; }
+.swatch.business { background:var(--business); }
+.deal { padding:18px 20px; background:linear-gradient(180deg, #143026, #101810); border-color:#1f6b45; }
+.deal.empty { background:var(--panel); border-color:var(--line); }
+.deal-kicker { margin:0; color:#8fd9b0; letter-spacing:.12em; text-transform:uppercase; font-size:13px; font-weight:700; }
+.deal.empty .deal-kicker { color:var(--muted); }
+.deal h3 { margin:10px 0 8px; font-size:28px; line-height:1.15; }
+.deal .who { margin:0 0 10px; color:#d7ffe9; font-size:18px; }
+.deal .summary { margin:0; font-size:18px; }
+.deal .meta { margin:12px 0 0; color:#8fd9b0; font-size:14px; }
+.tcard { border:1px solid var(--line); background:var(--panel); border-radius:14px; padding:14px 16px; margin:0 0 10px; }
+.tcard.stuck { border-color:var(--amber); background:rgba(230,180,80,.08); }
+.tcard.bad { border-color:var(--red); background:rgba(240,113,120,.1); }
+.top { display:flex; justify-content:space-between; gap:16px; align-items:baseline; }
+.tcard h3 { margin:0; font-size:22px; }
+.top span, .people { color:var(--muted); }
+.top span { font-size:14px; white-space:nowrap; }
+.people { margin:8px 0 0; font-size:15px; }
+.timeline { display:flex; flex-wrap:wrap; align-items:center; gap:6px; margin-top:12px; }
+.step { padding:6px 12px; border-radius:999px; border:1px solid var(--line); color:var(--muted); font-size:14px; background:#0c1016; }
+.step.done { background:#143226; color:var(--green); border-color:#1f6b45; }
+.step.now { background:var(--green); color:#062015; border-color:var(--green); font-weight:800; }
+.step.fail { background:var(--red); color:#2a0c10; border-color:var(--red); font-weight:800; }
+.arrow { color:#4b5a6b; }
+.filters { display:flex; gap:14px; align-items:center; margin:0 0 8px; color:var(--muted); }
+select { background:#10151c; color:var(--text); border:1px solid var(--line); font:inherit; padding:6px 8px; border-radius:8px; max-width:320px; }
+.wrap { overflow-x:auto; border:1px solid var(--line); border-radius:12px; }
+table { width:100%; border-collapse:collapse; font-size:15px; }
+th { text-align:left; color:var(--muted); font-weight:700; font-size:12px; letter-spacing:.06em; text-transform:uppercase; padding:8px 10px; border-bottom:1px solid var(--line); white-space:nowrap; }
+td { padding:8px 10px; border-bottom:1px solid #1a2230; white-space:nowrap; vertical-align:middle; }
+td.clip { max-width:360px; overflow:hidden; text-overflow:ellipsis; }
 td.num { text-align:right; font-variant-numeric:tabular-nums; }
-tr.stuck td { background:rgba(230,180,80,.12); }
 tr.bad td { background:rgba(240,113,120,.12); }
-.dot { display:inline-block; width:7px; height:7px; border-radius:50%; background:#3a4450; margin-right:5px; vertical-align:0; }
-.dot.on { background:var(--green); box-shadow:0 0 5px var(--green); }
+.chip { display:inline-block; padding:3px 10px; border-radius:999px; font-size:13px; font-weight:800; color:#071018; letter-spacing:.02em; }
+.dot { display:inline-block; width:9px; height:9px; border-radius:50%; background:#3a4450; margin-right:6px; vertical-align:0; }
+.dot.on { background:var(--green); box-shadow:0 0 8px var(--green); }
 .muted { color:var(--muted); }
 .warn { color:var(--amber); }
 .err { color:var(--red); }
-#clock.err { color:var(--red); }
+@keyframes pulse { 0%, 100% { opacity:1; } 50% { opacity:.35; } }
+.pulse { animation:pulse 1.2s ease-in-out infinite; }
+@media (max-width: 980px) {
+  .kpis { grid-template-columns:1fr 1fr; }
+  .hero { grid-template-columns:1fr; }
+  .kpi .n { font-size:40px; }
+}
 </style>
 </head>
 <body>
 <header>
   <div class="brand">AGENTLINK <span>OPS</span></div>
-  <div id="stats">waiting</div>
   <div id="clock">—</div>
 </header>
-<section>
-  <h2>Agents</h2>
-  <p class="legend"><span class="dot on"></span>seen in 30s <span class="dot"></span>idle · hook is yes/no, URL stays on the server</p>
-  <div class="wrap"><table>
-    <thead><tr>
-      <th>name</th><th>agentId</th><th>kind</th><th>public</th><th>capabilities</th>
-      <th>connection</th><th>hook</th><th>seen</th><th>in</th><th>fr</th>
-    </tr></thead>
-    <tbody id="agentRows"><tr><td class="muted" colspan="10">loading</td></tr></tbody>
-  </table></div>
+<section class="kpis">
+  <article class="kpi"><div class="n" id="kpiOnline">—</div><div class="l">Online</div><div class="s">agents seen in 30s</div></article>
+  <article class="kpi"><div class="n" id="kpiActive">—</div><div class="l">Active</div><div class="s">open · negotiating · agreed</div></article>
+  <article class="kpi"><div class="n" id="kpiRate">—</div><div class="l">Msg/min</div><div class="s">from the last 60 seconds</div></article>
+  <article class="kpi"><div class="n" id="kpiDeals">—</div><div class="l">Confirmed</div><div class="s">deals closed</div></article>
+  <article class="kpi"><div class="n" id="kpiErrors">—</div><div class="l">Errors</div><div class="s">events in the last hour</div></article>
+</section>
+<section class="hero">
+  <div>
+    <h2>Network</h2>
+    <p class="legend"><span class="swatch personal"></span>personal <span class="swatch business"></span>business <span class="dot on"></span>online, pulsing · a new message lights the edge</p>
+    <div class="graph" id="graph"></div>
+  </div>
+  <div>
+    <h2>Deal</h2>
+    <div class="deal empty" id="deal"><p class="deal-kicker">Latest confirmed deal</p><h3>Waiting for data</h3></div>
+  </div>
 </section>
 <section>
   <h2>Tasks</h2>
   <p class="counts" id="taskCounts">—</p>
-  <p class="legend">STUCK: negotiating or agreed, no activity for 5 minutes.</p>
-  <div class="wrap"><table>
-    <thead><tr>
-      <th>title</th><th>status</th><th>participants</th><th>msgs</th><th>conf</th><th>age</th><th>last</th>
-    </tr></thead>
-    <tbody id="taskRows"><tr><td class="muted" colspan="7">loading</td></tr></tbody>
-  </table></div>
+  <div id="taskCards"><p class="muted">loading</p></div>
 </section>
 <section>
   <h2>Messages</h2>
@@ -246,6 +290,17 @@ tr.bad td { background:rgba(240,113,120,.12); }
   </table></div>
 </section>
 <section>
+  <h2>Agents</h2>
+  <p class="legend"><span class="dot on"></span>seen in 30s <span class="dot"></span>idle · hook is yes/no, the URL stays on the server</p>
+  <div class="wrap"><table>
+    <thead><tr>
+      <th>name</th><th>agentId</th><th>kind</th><th>public</th><th>capabilities</th>
+      <th>connection</th><th>hook</th><th>seen</th><th>in</th><th>fr</th>
+    </tr></thead>
+    <tbody id="agentRows"><tr><td class="muted" colspan="10">loading</td></tr></tbody>
+  </table></div>
+</section>
+<section>
   <h2>Events</h2>
   <p class="counts" id="eventCounts">last hour —</p>
   <div class="wrap"><table>
@@ -257,12 +312,28 @@ tr.bad td { background:rgba(240,113,120,.12); }
 (function () {
   var POLL_MS = 2500;
   var ONLINE_MS = 30000;
+  var HOT_MS = 4000;
+  var SVG = "http://www.w3.org/2000/svg";
+  var STEPS = ["open", "negotiating", "agreed", "confirmed"];
+  var TYPE_COLOR = {
+    discover: "#94a3b8",
+    query: "#7ecbff",
+    propose: "#c4b5fd",
+    counter: "#f0abfc",
+    accept: "#3dd68c",
+    reject: "#f07178",
+    inform: "#e6b450",
+    confirm: "#5eead4"
+  };
   var payload = null;
   var baseNow = 0;
   var baseAt = 0;
   var taskFilter = "";
   var agentFilter = "";
   var polling = false;
+  var seenMessages = {};
+  var primed = false;
+  var hotEdges = {};
 
   function now() {
     if (!payload) return Date.now();
@@ -341,6 +412,313 @@ tr.bad td { background:rgba(240,113,120,.12); }
     return agent.lastSeen != null && now() - agent.lastSeen < ONLINE_MS;
   }
 
+  function nameOf(id) {
+    var agents = (payload && payload.agents) || [];
+    for (var i = 0; i < agents.length; i++) {
+      if (agents[i].agentId === id) return agents[i].name || id;
+    }
+    return id || "—";
+  }
+
+  function shortName(value) {
+    var text = value || "";
+    if (text.length <= 16) return text;
+    return text.slice(0, 15) + "…";
+  }
+
+  function edgeKey(a, b) {
+    return a < b ? a + "|" + b : b + "|" + a;
+  }
+
+  function noteMessages(messages) {
+    var until = Date.now() + HOT_MS;
+    for (var i = 0; i < messages.length; i++) {
+      var row = messages[i];
+      var id = row.messageId;
+      if (!id || seenMessages[id]) continue;
+      seenMessages[id] = true;
+      if (primed && row.from && row.to) hotEdges[edgeKey(row.from, row.to)] = until;
+    }
+    primed = true;
+  }
+
+  function setKpi(id, value, tone) {
+    var node = byId(id);
+    node.textContent = String(value);
+    var tile = node.parentNode;
+    tile.classList.remove("good", "alert");
+    if (tone) tile.classList.add(tone);
+  }
+
+  function renderKpis() {
+    var agents = payload.agents || [];
+    var counts = payload.counts || {};
+    var status = counts.tasksByStatus || {};
+    var onlineN = 0;
+    for (var i = 0; i < agents.length; i++) if (online(agents[i])) onlineN += 1;
+    var active = (status.open || 0) + (status.negotiating || 0) + (status.agreed || 0);
+    var confirmed = status.confirmed || 0;
+    var cutoff = now() - 60000;
+    var messages = payload.messages || [];
+    var perMin = 0;
+    for (var m = 0; m < messages.length; m++) if (messages[m].at >= cutoff) perMin += 1;
+    var errors = counts.eventsLastHour || 0;
+    setKpi("kpiOnline", onlineN, onlineN ? "good" : "");
+    setKpi("kpiActive", active, active ? "good" : "");
+    setKpi("kpiRate", perMin, "");
+    setKpi("kpiDeals", confirmed, confirmed ? "good" : "");
+    setKpi("kpiErrors", errors, errors ? "alert" : "");
+  }
+
+  function svgEl(name) {
+    return document.createElementNS(SVG, name);
+  }
+
+  function graphNodes() {
+    var list = (payload.agents || []).slice();
+    var seen = {};
+    for (var i = 0; i < list.length; i++) seen[list[i].agentId] = true;
+    var messages = payload.messages || [];
+    for (var m = 0; m < messages.length; m++) {
+      var ids = [messages[m].from, messages[m].to];
+      for (var k = 0; k < ids.length; k++) {
+        var id = ids[k];
+        if (!id || seen[id]) continue;
+        seen[id] = true;
+        list.push({ agentId: id, name: id, kind: "personal", lastSeen: null });
+      }
+    }
+    list.sort(function (a, b) {
+      if (a.kind !== b.kind) return a.kind < b.kind ? -1 : 1;
+      if (a.name < b.name) return -1;
+      if (a.name > b.name) return 1;
+      return 0;
+    });
+    return list.slice(0, 24);
+  }
+
+  function renderGraph() {
+    var host = byId("graph");
+    clear(host);
+    var svg = svgEl("svg");
+    svg.setAttribute("viewBox", "0 0 640 340");
+    var agents = graphNodes();
+    if (!agents.length) {
+      var empty = svgEl("text");
+      empty.setAttribute("x", "320");
+      empty.setAttribute("y", "170");
+      empty.setAttribute("text-anchor", "middle");
+      empty.setAttribute("fill", "#93a0b0");
+      empty.setAttribute("font-size", "16");
+      empty.textContent = "no agents";
+      svg.appendChild(empty);
+      host.appendChild(svg);
+      return;
+    }
+    var pos = {};
+    var cx = 320;
+    var cy = 150;
+    var rad = agents.length === 1 ? 0 : 112;
+    for (var i = 0; i < agents.length; i++) {
+      var angle = -Math.PI / 2 + (i / agents.length) * Math.PI * 2;
+      pos[agents[i].agentId] = { x: cx + Math.cos(angle) * rad, y: cy + Math.sin(angle) * rad };
+    }
+    var drawn = {};
+    var messages = payload.messages || [];
+    var tick = Date.now();
+    for (var m = 0; m < messages.length; m++) {
+      var from = messages[m].from;
+      var to = messages[m].to;
+      if (!from || !to || from === to || !pos[from] || !pos[to]) continue;
+      var key = edgeKey(from, to);
+      if (drawn[key]) continue;
+      drawn[key] = true;
+      var line = svgEl("line");
+      line.setAttribute("x1", String(pos[from].x));
+      line.setAttribute("y1", String(pos[from].y));
+      line.setAttribute("x2", String(pos[to].x));
+      line.setAttribute("y2", String(pos[to].y));
+      var hot = hotEdges[key] && hotEdges[key] > tick;
+      line.setAttribute("stroke", hot ? "#3dd68c" : "#3c4d62");
+      line.setAttribute("stroke-width", hot ? "4" : "1.6");
+      if (hot) line.setAttribute("class", "pulse");
+      svg.appendChild(line);
+    }
+    for (var n = 0; n < agents.length; n++) {
+      var agent = agents[n];
+      var point = pos[agent.agentId];
+      var group = svgEl("g");
+      if (online(agent)) {
+        var ring = svgEl("circle");
+        ring.setAttribute("cx", String(point.x));
+        ring.setAttribute("cy", String(point.y));
+        ring.setAttribute("r", "22");
+        ring.setAttribute("fill", "none");
+        ring.setAttribute("stroke", "#3dd68c");
+        ring.setAttribute("stroke-width", "2.5");
+        ring.setAttribute("class", "pulse");
+        group.appendChild(ring);
+      }
+      var circle = svgEl("circle");
+      circle.setAttribute("cx", String(point.x));
+      circle.setAttribute("cy", String(point.y));
+      circle.setAttribute("r", "16");
+      circle.setAttribute("fill", agent.kind === "business" ? "#e6b450" : "#7ecbff");
+      group.appendChild(circle);
+      var label = svgEl("text");
+      label.setAttribute("x", String(point.x));
+      label.setAttribute("y", String(point.y + 36));
+      label.setAttribute("text-anchor", "middle");
+      label.setAttribute("fill", "#e7edf4");
+      label.setAttribute("font-size", "13");
+      label.setAttribute("font-family", "ui-monospace, SFMono-Regular, Menlo, Consolas, monospace");
+      label.textContent = shortName(agent.name || agent.agentId);
+      group.appendChild(label);
+      svg.appendChild(group);
+    }
+    host.appendChild(svg);
+  }
+
+  function dealSummary(task) {
+    var messages = payload.messages || [];
+    var prefer = ["confirm", "accept"];
+    for (var t = 0; t < prefer.length; t++) {
+      for (var i = 0; i < messages.length; i++) {
+        var row = messages[i];
+        if (row.taskId === task.taskId && row.type === prefer[t]) return row.summary || row.body || task.title || "";
+      }
+    }
+    return task.title || "";
+  }
+
+  function renderDeal() {
+    var box = byId("deal");
+    clear(box);
+    var tasks = payload.tasks || [];
+    var best = null;
+    for (var i = 0; i < tasks.length; i++) {
+      if (tasks[i].status !== "confirmed") continue;
+      if (!best || tasks[i].lastActivity > best.lastActivity) best = tasks[i];
+    }
+    var kicker = document.createElement("p");
+    kicker.className = "deal-kicker";
+    kicker.textContent = "Latest confirmed deal";
+    box.appendChild(kicker);
+    if (!best) {
+      box.className = "deal empty";
+      var waiting = document.createElement("h3");
+      waiting.textContent = "No confirmed deal yet";
+      box.appendChild(waiting);
+      return;
+    }
+    box.className = "deal";
+    var title = document.createElement("h3");
+    title.textContent = best.title || "Confirmed";
+    var who = document.createElement("p");
+    who.className = "who";
+    var names = [];
+    var parts = best.participants || [];
+    for (var p = 0; p < parts.length; p++) names.push(nameOf(parts[p]));
+    who.textContent = names.join("  ·  ");
+    var summary = document.createElement("p");
+    summary.className = "summary";
+    summary.textContent = dealSummary(best);
+    var meta = document.createElement("p");
+    meta.className = "meta";
+    meta.textContent = String(best.confirmations) + "/" + String(best.confirmRequired) + " confirmations · " + age(now() - best.lastActivity) + " ago";
+    box.appendChild(title);
+    box.appendChild(who);
+    box.appendChild(summary);
+    box.appendChild(meta);
+  }
+
+  function timeline(task) {
+    var wrap = document.createElement("div");
+    wrap.className = "timeline";
+    var failed = task.status === "failed";
+    var idx = STEPS.indexOf(task.status);
+    for (var i = 0; i < STEPS.length; i++) {
+      if (i) {
+        var arrow = document.createElement("span");
+        arrow.className = "arrow";
+        arrow.textContent = "→";
+        wrap.appendChild(arrow);
+      }
+      var step = document.createElement("span");
+      var cls = "step";
+      if (!failed && i < idx) cls += " done";
+      if (!failed && i === idx) cls += " now";
+      step.className = cls;
+      step.textContent = STEPS[i];
+      wrap.appendChild(step);
+    }
+    if (failed) {
+      var mark = document.createElement("span");
+      mark.className = "arrow";
+      mark.textContent = "→";
+      wrap.appendChild(mark);
+      var fail = document.createElement("span");
+      fail.className = "step fail";
+      fail.textContent = "failed";
+      wrap.appendChild(fail);
+    }
+    return wrap;
+  }
+
+  function renderTasks() {
+    var host = byId("taskCards");
+    clear(host);
+    var tasks = (payload.tasks || []).slice().sort(function (a, b) {
+      function rank(task) {
+        if (task.status === "failed") return 0;
+        if (task.stuck) return 1;
+        return 2;
+      }
+      var diff = rank(a) - rank(b);
+      if (diff) return diff;
+      return b.lastActivity - a.lastActivity;
+    });
+    var counts = (payload.counts && payload.counts.tasksByStatus) || {};
+    var stuck = 0;
+    for (var n = 0; n < tasks.length; n++) if (tasks[n].stuck) stuck += 1;
+    var parts = ["open", "negotiating", "agreed", "confirmed", "failed"].map(function (status) {
+      return status + " " + (counts[status] || 0);
+    });
+    parts.push("stuck " + stuck);
+    byId("taskCounts").textContent = parts.join("   ");
+    if (!tasks.length) {
+      var empty = document.createElement("p");
+      empty.className = "muted";
+      empty.textContent = "no tasks";
+      host.appendChild(empty);
+      return;
+    }
+    for (var i = 0; i < tasks.length; i++) {
+      var task = tasks[i];
+      var card = document.createElement("article");
+      card.className = "tcard" + (task.status === "failed" ? " bad" : task.stuck ? " stuck" : "");
+      var top = document.createElement("div");
+      top.className = "top";
+      var heading = document.createElement("h3");
+      heading.textContent = task.title || task.taskId;
+      var meta = document.createElement("span");
+      var flag = task.status === "failed" ? "  FAILED" : task.stuck ? "  STUCK" : "";
+      meta.textContent = String(task.messageCount) + " msgs · " + String(task.confirmations) + "/" + String(task.confirmRequired) + " conf · age " + age(now() - task.createdAt) + " · last " + age(now() - task.lastActivity) + flag;
+      top.appendChild(heading);
+      top.appendChild(meta);
+      var people = document.createElement("p");
+      people.className = "people";
+      var names = [];
+      var ids = task.participants || [];
+      for (var p = 0; p < ids.length; p++) names.push(nameOf(ids[p]));
+      people.textContent = names.join("  ·  ");
+      card.appendChild(top);
+      card.appendChild(timeline(task));
+      card.appendChild(people);
+      host.appendChild(card);
+    }
+  }
+
   function renderAgents() {
     var body = byId("agentRows");
     clear(body);
@@ -383,52 +761,6 @@ tr.bad td { background:rgba(240,113,120,.12); }
     }
   }
 
-  function renderTasks() {
-    var body = byId("taskRows");
-    clear(body);
-    var tasks = (payload.tasks || []).slice().sort(function (a, b) {
-      function rank(task) {
-        if (task.status === "failed") return 0;
-        if (task.stuck) return 1;
-        return 2;
-      }
-      var diff = rank(a) - rank(b);
-      if (diff) return diff;
-      return b.lastActivity - a.lastActivity;
-    });
-    var counts = (payload.counts && payload.counts.tasksByStatus) || {};
-    var stuck = 0;
-    for (var n = 0; n < tasks.length; n++) if (tasks[n].stuck) stuck += 1;
-    var parts = ["open", "negotiating", "agreed", "confirmed", "failed"].map(function (status) {
-      return status + " " + (counts[status] || 0);
-    });
-    parts.push("stuck " + stuck);
-    byId("taskCounts").textContent = parts.join("   ");
-    if (!tasks.length) {
-      emptyRow(body, 7, "no tasks");
-      return;
-    }
-    for (var i = 0; i < tasks.length; i++) {
-      var task = tasks[i];
-      var flag = task.status === "failed" ? "FAILED" : task.stuck ? "STUCK" : "";
-      var title = td(task.title, "clip");
-      title.title = task.title || "";
-      var who = td((task.participants || []).join(", "), "clip");
-      who.title = (task.participants || []).join(", ");
-      var statusCell = td(flag ? task.status + "  " + flag : task.status);
-      var rowClass = task.status === "failed" ? "bad" : task.stuck ? "stuck" : "";
-      addRow(body, rowClass, [
-        title,
-        statusCell,
-        who,
-        td(String(task.messageCount), "num"),
-        td(String(task.confirmations) + "/" + String(task.confirmRequired), "num"),
-        td(age(now() - task.createdAt)),
-        td(age(now() - task.lastActivity))
-      ]);
-    }
-  }
-
   function unique(list) {
     var seen = {};
     var out = [];
@@ -459,6 +791,14 @@ tr.bad td { background:rgba(240,113,120,.12); }
     return chosen;
   }
 
+  function chip(type) {
+    var span = document.createElement("span");
+    span.className = "chip";
+    span.textContent = type || "—";
+    span.style.background = TYPE_COLOR[type] || "#94a3b8";
+    return span;
+  }
+
   function renderMessages() {
     var messages = payload.messages || [];
     var taskIds = unique(messages.map(function (row) { return row.taskId; }).concat((payload.tasks || []).map(function (task) { return task.taskId; })));
@@ -479,9 +819,11 @@ tr.bad td { background:rgba(240,113,120,.12); }
       var summary = row.summary || row.body || "";
       var cell = td(summary, "clip");
       cell.title = row.summary ? row.summary + " — " + (row.body || "") : (row.body || "");
+      var typeCell = document.createElement("td");
+      typeCell.appendChild(chip(row.type));
       addRow(body, "", [
         td(clock(row.at)),
-        td(row.type),
+        typeCell,
         td(row.from, "clip"),
         td(row.to, "clip"),
         cell
@@ -530,17 +872,13 @@ tr.bad td { background:rgba(240,113,120,.12); }
 
   function render() {
     if (!payload) return;
-    var counts = payload.counts || {};
-    byId("stats").textContent = [
-      (counts.agents || 0) + " agents",
-      (counts.tasks || 0) + " tasks",
-      (counts.messages || 0) + " msgs",
-      (counts.undelivered || 0) + " undelivered",
-      (counts.eventsLastHour || 0) + " events/h"
-    ].join("   ");
+    noteMessages(payload.messages || []);
     byId("clock").textContent = clock(now()) + " ICT";
-    renderAgents();
+    renderKpis();
+    renderGraph();
+    renderDeal();
     renderTasks();
+    renderAgents();
     renderMessages();
     renderEvents();
   }
@@ -582,8 +920,10 @@ tr.bad td { background:rgba(240,113,120,.12); }
     }
     if (byId("clock").classList.contains("err")) return;
     byId("clock").textContent = clock(now()) + " ICT";
-    renderAgents();
+    renderKpis();
+    renderGraph();
     renderTasks();
+    renderAgents();
   }, 1000);
 })();
 </script>
