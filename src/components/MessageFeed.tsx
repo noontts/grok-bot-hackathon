@@ -1,0 +1,109 @@
+// OWNER: Teammate 3 — dashboard message feed.
+// TODO: Teammate 3 — filter by task and show the thread in order beside the graph.
+
+import { useQuery } from "convex/react";
+import { api } from "../../convex/_generated/api";
+import { previewMessages } from "../previewData";
+import { Panel } from "./Panel";
+
+type FeedMessage = {
+  id: string;
+  from: string;
+  to: string;
+  type: string;
+  body: string;
+  summary?: string;
+  createdAt: number;
+};
+
+const typeClass: Record<string, string> = {
+  discover: "bg-sky-500/15 text-sky-200",
+  query: "bg-violet-500/15 text-violet-200",
+  propose: "bg-amber-500/15 text-amber-200",
+  counter: "bg-orange-500/15 text-orange-200",
+  accept: "bg-emerald-500/15 text-emerald-200",
+  reject: "bg-rose-500/15 text-rose-200",
+  inform: "bg-stone-500/20 text-stone-200",
+  confirm: "bg-emerald-400/20 text-emerald-100",
+};
+
+function formatTime(timestamp: number): string {
+  return new Date(timestamp).toLocaleString("en-GB", {
+    month: "short",
+    day: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+}
+
+function FeedList({
+  messages,
+  empty,
+}: {
+  messages: FeedMessage[];
+  empty: string;
+}) {
+  if (messages.length === 0) {
+    return <p className="text-sm text-stone-400">{empty}</p>;
+  }
+
+  return (
+    <ol className="max-h-[420px] space-y-3 overflow-auto pr-1">
+      {messages.map((message) => (
+        <li key={message.id} className="rounded-md border border-stone-800 bg-stone-950/70 p-3">
+          <div className="flex flex-wrap items-center gap-2 text-xs">
+            <span
+              className={`rounded px-1.5 py-0.5 font-medium ${typeClass[message.type] ?? "bg-stone-800 text-stone-200"}`}
+            >
+              {message.type}
+            </span>
+            <span className="text-stone-400">
+              {message.from} → {message.to}
+            </span>
+            <span className="ml-auto text-stone-500">{formatTime(message.createdAt)}</span>
+          </div>
+          {message.summary ? (
+            <p className="mt-2 text-sm text-stone-100">{message.summary}</p>
+          ) : null}
+          <p className="mt-1 text-sm text-stone-300">{message.body}</p>
+        </li>
+      ))}
+    </ol>
+  );
+}
+
+function LiveMessageFeed() {
+  const messages = useQuery(api.messages.listRecent, { limit: 50 });
+  if (messages === undefined) {
+    return <p className="text-sm text-stone-400">Loading messages…</p>;
+  }
+  return (
+    <FeedList
+      messages={messages.map((message) => ({
+        id: message._id,
+        from: message.from,
+        to: message.to,
+        type: message.type,
+        body: message.body,
+        summary: message.summary,
+        createdAt: message._creationTime,
+      }))}
+      empty="No messages yet. Open a task to send discover."
+    />
+  );
+}
+
+export function MessageFeed({ live }: { live: boolean }) {
+  return (
+    <Panel title="Messages">
+      {live ? (
+        <LiveMessageFeed />
+      ) : (
+        <FeedList
+          messages={previewMessages}
+          empty="No preview messages."
+        />
+      )}
+    </Panel>
+  );
+}
