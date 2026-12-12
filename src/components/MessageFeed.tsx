@@ -13,8 +13,11 @@ type FeedMessage = {
   type: string;
   body: string;
   summary?: string;
+  flag?: string;
   createdAt: number;
 };
+
+const BROKER_ID = "agentlink-broker";
 
 const typeClass: Record<string, string> = {
   discover: "bg-sky-500/15 text-sky-200",
@@ -49,25 +52,43 @@ function FeedList({
 
   return (
     <ol className="max-h-[420px] min-w-0 space-y-3 overflow-auto pr-1">
-      {messages.map((message) => (
-        <li key={message.id} className="min-w-0 rounded-md border border-stone-800 bg-stone-950/70 p-3">
-          <div className="flex min-w-0 flex-wrap items-center gap-2 text-xs">
-            <span
-              className={`rounded px-1.5 py-0.5 font-medium ${typeClass[message.type] ?? "bg-stone-800 text-stone-200"}`}
-            >
-              {message.type}
-            </span>
-            <span className="min-w-0 break-all text-stone-400">
-              {message.from} → {message.to}
-            </span>
-            <span className="ml-auto text-stone-500">{formatTime(message.createdAt)}</span>
-          </div>
-          {message.summary ? (
-            <p className="mt-2 break-words text-sm text-stone-100">{message.summary}</p>
-          ) : null}
-          <p className="mt-1 break-words text-sm text-stone-300">{message.body}</p>
-        </li>
-      ))}
+      {messages.map((message) => {
+        const broker = message.from === BROKER_ID;
+        return (
+          <li
+            key={message.id}
+            className={`min-w-0 rounded-md border p-3 ${
+              broker
+                ? "border-amber-600/80 bg-amber-950/40"
+                : "border-stone-800 bg-stone-950/70"
+            }`}
+          >
+            <div className="flex min-w-0 flex-wrap items-center gap-2 text-xs">
+              <span
+                className={`rounded px-1.5 py-0.5 font-medium ${typeClass[message.type] ?? "bg-stone-800 text-stone-200"}`}
+              >
+                {message.type}
+              </span>
+              {broker ? (
+                <span className="rounded bg-amber-400/20 px-1.5 py-0.5 font-medium text-amber-100">
+                  broker
+                </span>
+              ) : null}
+              <span className="min-w-0 break-all text-stone-400">
+                {message.from} → {message.to}
+              </span>
+              <span className="ml-auto text-stone-500">{formatTime(message.createdAt)}</span>
+            </div>
+            {message.summary ? (
+              <p className="mt-2 break-words text-sm text-stone-100">{message.summary}</p>
+            ) : null}
+            <p className="mt-1 break-words text-sm text-stone-300">{message.body}</p>
+            {message.flag ? (
+              <p className="mt-2 text-xs text-rose-300">Flagged: {message.flag}</p>
+            ) : null}
+          </li>
+        );
+      })}
     </ol>
   );
 }
@@ -86,9 +107,10 @@ function LiveMessageFeed() {
         type: message.type,
         body: message.body,
         summary: message.summary,
+        flag: message.flag,
         createdAt: message._creationTime,
       }))}
-      empty="No messages yet. Open a task to send discover."
+      empty="No messages yet. External agents show up here after they send through the bridge."
     />
   );
 }

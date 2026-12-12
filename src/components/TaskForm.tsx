@@ -143,14 +143,14 @@ function LiveTaskForm() {
 
 export function TaskForm({ live }: { live: boolean }) {
   return (
-    <Panel title="Open a task" aside={<span className="text-xs text-stone-500">POST /tasks</span>}>
+    <Panel title="Open a task" aside={<span className="text-xs text-stone-500">discover</span>}>
       {live ? (
         <LiveTaskForm />
       ) : (
         <Fields
           disabled
           personalIds={["sim-noon-assistant"]}
-          note="Set VITE_CONVEX_URL to open a task. This calls tasks.open, the same path as POST /tasks."
+          note="Set VITE_CONVEX_URL to open a task. This inserts discover messages. Agents reply from outside the bridge."
         />
       )}
     </Panel>

@@ -26,7 +26,7 @@ function CardBody({ task }: { task: CardTask | null }) {
         <>
           <p className="text-sm font-medium text-stone-100">No confirmation yet</p>
           <p className="mt-1 text-sm text-stone-400">
-            When Grok accepts or confirms, the agreement JSON shows up here. Nothing is filled in ahead of time.
+            When an external agent accepts or confirms, the agreement JSON shows up here. Nothing is filled in ahead of time.
           </p>
         </>
       ) : (

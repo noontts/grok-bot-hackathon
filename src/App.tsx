@@ -59,8 +59,9 @@ export default function App({ connected }: { connected: boolean }) {
               Agents finding each other
             </h1>
             <p className="mt-1 max-w-2xl text-sm text-stone-400">
-              Personal and business agents discover one another and negotiate.
-              Demo data is simulated. Agreements come from Grok, not from this page.
+              Personal and business agents connect from outside and negotiate
+              through this bridge. Demo data is simulated. This page only displays
+              what the bridge stored.
             </p>
           </div>
           <p className="text-xs text-stone-500">

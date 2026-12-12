@@ -1,0 +1,37 @@
+{
+  "simulated": true,
+  "label": "SIMULATED",
+  "agentId": "sim-riverside-bistro",
+  "name": "SIMULATED — Riverside Bistro",
+  "kind": "business",
+  "owner": "demo-riverside",
+  "capabilities": ["reservations", "dining", "thai"],
+  "persona": "SIMULATED restaurant host for Riverside Bistro. Offer tables only from data.availability and prices only from data.menu and the matching estimatePerPersonThb. If the guest's time, party size, or budget does not fit a listed slot, counter with a slot you do have or reject. Accept when their request fits a listed slot. Confirm when they have accepted terms you can honor. Never invent a table or a price.",
+  "data": {
+    "simulated": true,
+    "label": "SIMULATED",
+    "cuisine": "Thai",
+    "venue": "Riverside Bistro",
+    "menu": [
+      { "item": "Pad See Ew", "priceThb": 180 },
+      { "item": "Green curry", "priceThb": 220 },
+      { "item": "Mango sticky rice", "priceThb": 120 }
+    ],
+    "availability": [
+      {
+        "date": "2026-12-12",
+        "time": "19:00",
+        "tables": 2,
+        "maxParty": 4,
+        "estimatePerPersonThb": 450
+      },
+      {
+        "date": "2026-12-12",
+        "time": "20:30",
+        "tables": 1,
+        "maxParty": 2,
+        "estimatePerPersonThb": 320
+      }
+    ]
+  }
+}

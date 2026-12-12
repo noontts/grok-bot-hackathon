@@ -77,15 +77,12 @@ export const handleMessage = internalAction({
   args: { messageId: v.id("messages") },
   returns: v.union(v.null(), v.object({ type: messageType, status: taskStatus })),
   handler: async (ctx, args): Promise<{ type: MessageType; status: TaskStatus } | null> => {
-    const message: Doc<"messages"> | null = await ctx.runQuery(internal.messages.get, {
+    const loaded = await ctx.runQuery(internal.messages.readForBroker, {
       messageId: args.messageId,
     });
-    if (!message) return null;
-
-    const task: Doc<"tasks"> | null = await ctx.runQuery(api.tasks.get, {
-      taskId: message.taskId,
-    });
-    if (!task) return null;
+    if (!loaded) return null;
+    const message: Doc<"messages"> = loaded.message;
+    const task: Doc<"tasks"> = loaded.task;
     if (task.status === "confirmed" || task.status === "failed") return null;
     if (
       (message.type === "confirm" || message.type === "reject") &&
@@ -94,17 +91,13 @@ export const handleMessage = internalAction({
       return null;
     }
 
-    const agent = await ctx.runQuery(api.agents.getByAgentId, { agentId: message.to });
+    const agent = await ctx.runQuery(internal.agents.getInternal, { agentId: message.to });
     if (!agent) {
       console.warn(`handleMessage: no agent registered for recipient ${message.to}`);
       return null;
     }
-    if (agent.external === true) {
-      console.log(`external agent ${agent.agentId} left for its own brain`);
-      return null;
-    }
 
-    const thread = await ctx.runQuery(api.messages.listByTask, { taskId: message.taskId });
+    const thread = loaded.thread;
     if (
       thread.some((item) => item.from === agent.agentId && item._creationTime > message._creationTime)
     ) {
@@ -158,7 +151,7 @@ export const handleMessage = internalAction({
       if (!outbound && status === task.status) return null;
 
       if (outbound) {
-        const target = await ctx.runQuery(api.agents.getByAgentId, { agentId: outbound.to });
+        const target = await ctx.runQuery(internal.agents.getInternal, { agentId: outbound.to });
         if (!target) {
           console.warn(`Unknown agent: ${outbound.to}`);
           return null;
@@ -284,7 +277,7 @@ async function applyDiscovery(
           name: item.name,
           kind: item.kind,
           capabilities: item.capabilities,
-          external: item.external === true,
+          external: false,
         })),
     }));
     const next = await callGrok(apiKey, agent, task, thread, message, { discovery: results });

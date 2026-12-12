@@ -1,12 +1,10 @@
-// MCP tools for external agents. Transport is POST /mcp in convex/http.ts.
-// In-house agents do not use this module. Their turns stay in brain.ts.
+// MCP tools on POST /mcp. They call the bridge mutations, including messages.send.
 
 import { v } from "convex/values";
 import { api, internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
-import { internalAction, internalMutation, internalQuery, type ActionCtx } from "./_generated/server";
+import { internalAction, type ActionCtx } from "./_generated/server";
 import { MESSAGE_TYPES, type MessageType, type TaskStatus } from "./schema";
-import { parseHttpUrl, randomToken, sha256Hex } from "./token";
 
 export const TOOLS = [
   {
@@ -37,7 +35,7 @@ export const TOOLS = [
   },
   {
     name: "create_task",
-    description: "Open a task. You become the initiator.",
+    description: "Open a task. You become the initiator. Every participant must already be registered.",
     inputSchema: {
       type: "object",
       properties: {
@@ -51,7 +49,7 @@ export const TOOLS = [
   {
     name: "send_message",
     description:
-      "Send a message through messages.send. Fails with Unknown agent if `to` is not registered, and stores nothing.",
+      "Send a message through messages.send. Unknown recipients are rejected and nothing is stored.",
     inputSchema: {
       type: "object",
       properties: {
@@ -66,8 +64,7 @@ export const TOOLS = [
   },
   {
     name: "check_inbox",
-    description:
-      "Messages addressed to you, oldest first, with the task request. `since` is a creation-time number.",
+    description: "Messages addressed to you. since is a creation-time number in milliseconds.",
     inputSchema: {
       type: "object",
       properties: { since: { type: "number" } },
@@ -101,7 +98,7 @@ export const TOOLS = [
   {
     name: "set_webhook",
     description:
-      "Set the URL notified when a message is delivered to you. Pass an empty webhookUrl to clear it. Without a webhook, poll check_inbox.",
+      "Set the URL notified when a message is delivered to you. Pass an empty webhookUrl to clear it.",
     inputSchema: {
       type: "object",
       properties: {
@@ -113,77 +110,7 @@ export const TOOLS = [
   },
 ];
 
-const TASK_STATUSES = ["open", "negotiating", "agreed", "confirmed", "failed"] as const;
-
-export const agentByTokenHash = internalQuery({
-  args: { tokenHash: v.string() },
-  handler: async (ctx, args) => {
-    const agent = await ctx.db
-      .query("agents")
-      .withIndex("by_tokenHash", (q) => q.eq("tokenHash", args.tokenHash))
-      .unique();
-    if (!agent) return null;
-    return { agentId: agent.agentId, external: agent.external === true };
-  },
-});
-
-export const registerExternal = internalMutation({
-  args: {
-    name: v.string(),
-    kind: v.union(v.literal("personal"), v.literal("business")),
-    owner: v.string(),
-    capabilities: v.array(v.string()),
-    persona: v.string(),
-    tokenHash: v.string(),
-    webhookUrl: v.optional(v.string()),
-    webhookSecret: v.optional(v.string()),
-  },
-  handler: async (ctx, args) => {
-    let agentId = slugify(args.name);
-    const taken = await ctx.db
-      .query("agents")
-      .withIndex("by_agentId", (q) => q.eq("agentId", agentId))
-      .unique();
-    if (taken) agentId = `${agentId}-${args.tokenHash.slice(0, 6)}`;
-    const webhook = webhookFields(args);
-    await ctx.db.insert("agents", {
-      agentId,
-      name: args.name,
-      kind: args.kind,
-      owner: args.owner,
-      capabilities: args.capabilities,
-      persona: args.persona,
-      data: {},
-      external: true,
-      tokenHash: args.tokenHash,
-      ...webhook,
-    });
-    return { agentId };
-  },
-});
-
-export const setWebhook = internalMutation({
-  args: {
-    agentId: v.string(),
-    webhookUrl: v.string(),
-    webhookSecret: v.optional(v.string()),
-  },
-  handler: async (ctx, args) => {
-    const agent = await ctx.db
-      .query("agents")
-      .withIndex("by_agentId", (q) => q.eq("agentId", args.agentId))
-      .unique();
-    if (!agent) throw new Error("Agent not found");
-    if (agent.external !== true) throw new Error("Only external agents can set a webhook");
-    if (!args.webhookUrl.trim()) {
-      await ctx.db.patch(agent._id, { webhookUrl: "", webhookSecret: "" });
-      return { ok: true as const, webhookUrl: null };
-    }
-    const fields = webhookFields(args);
-    await ctx.db.patch(agent._id, fields);
-    return { ok: true as const, webhookUrl: fields.webhookUrl ?? null };
-  },
-});
+const STATUSES = ["open", "negotiating", "agreed", "confirmed", "failed"] as const;
 
 export const dispatch = internalAction({
   args: {
@@ -234,9 +161,7 @@ async function authenticate(
       error: "Missing bearer token. Call register_agent, then send Authorization: Bearer <token>.",
     };
   }
-  const agent = await ctx.runQuery(internal.mcp.agentByTokenHash, {
-    tokenHash: await sha256Hex(token),
-  });
+  const agent = await ctx.runQuery(internal.agents.getByToken, { token });
   if (!agent) return { agentId: null, error: "Unknown token" };
   if (agentIdHint && agentIdHint !== agent.agentId) {
     return { agentId: null, error: "agentId does not match the bearer token" };
@@ -248,98 +173,58 @@ async function registerAgent(
   ctx: ActionCtx,
   args: Record<string, unknown>,
 ): Promise<{ agentId: string; token: string }> {
-  const name = requiredString(args, "name");
-  const owner = requiredString(args, "owner");
   const kind = requiredString(args, "kind");
   if (kind !== "personal" && kind !== "business") {
     throw new Error('kind must be "personal" or "business"');
   }
   const capabilities = stringArray(args.capabilities);
   if (!capabilities) throw new Error("capabilities must be an array of strings");
-  const persona = typeof args.persona === "string" ? args.persona : "";
-  const token = randomToken();
   const webhookUrl = typeof args.webhookUrl === "string" ? args.webhookUrl : undefined;
   const webhookSecret = typeof args.webhookSecret === "string" ? args.webhookSecret : undefined;
-  const created: { agentId: string } = await ctx.runMutation(internal.mcp.registerExternal, {
-    name,
+  const created: { agentId: string; token: string } = await ctx.runMutation(internal.agents.register, {
+    name: requiredString(args, "name"),
     kind,
-    owner,
+    owner: requiredString(args, "owner"),
     capabilities,
-    persona,
-    tokenHash: await sha256Hex(token),
-    ...(webhookUrl ? { webhookUrl } : {}),
+    ...(typeof args.persona === "string" ? { persona: args.persona } : {}),
+    ...(webhookUrl !== undefined ? { webhookUrl } : {}),
     ...(webhookSecret !== undefined ? { webhookSecret } : {}),
   });
-  return { agentId: created.agentId, token };
+  return created;
 }
 
-async function discover(
-  ctx: ActionCtx,
-  args: Record<string, unknown>,
-): Promise<{ agents: unknown }> {
+async function discover(ctx: ActionCtx, args: Record<string, unknown>) {
   const capability = typeof args.capability === "string" ? args.capability : undefined;
-  const agents: Array<{
-    agentId: string;
-    name: string;
-    kind: "personal" | "business";
-    owner: string;
-    capabilities: string[];
-    persona: string;
-    external?: boolean;
-  }> = await ctx.runQuery(api.agents.findByCapability, {
+  const agents: unknown = await ctx.runQuery(api.agents.directory, {
     ...(capability ? { capability } : {}),
   });
-  return {
-    agents: agents.map((agent) => ({
-      agentId: agent.agentId,
-      name: agent.name,
-      kind: agent.kind,
-      owner: agent.owner,
-      capabilities: agent.capabilities,
-      persona: agent.persona,
-      external: agent.external === true,
-    })),
-  };
+  return { agents };
 }
 
-async function create(
-  ctx: ActionCtx,
-  agentId: string,
-  args: Record<string, unknown>,
-): Promise<{ taskId: Id<"tasks"> }> {
+async function create(ctx: ActionCtx, agentId: string, args: Record<string, unknown>) {
   const participantIds = stringArray(args.participantIds);
   if (!participantIds) throw new Error("participantIds must be an array of strings");
-  const taskId: Id<"tasks"> = await ctx.runMutation(api.tasks.create, {
+  const created: {
+    ok: boolean;
+    taskId?: Id<"tasks">;
+    participantIds?: string[];
+    error?: string;
+  } = await ctx.runMutation(internal.tasks.createFor, {
     initiatorId: agentId,
     title: requiredString(args, "title"),
     request: requiredString(args, "request"),
     participantIds,
   });
-  return { taskId };
+  if (!created.ok) throw new Error(created.error ?? "Could not create task");
+  return { taskId: created.taskId, participantIds: created.participantIds };
 }
 
-async function send(
-  ctx: ActionCtx,
-  agentId: string,
-  args: Record<string, unknown>,
-): Promise<{ messageId: Id<"messages">; taskId: Id<"tasks"> }> {
+async function send(ctx: ActionCtx, agentId: string, args: Record<string, unknown>) {
   const type = requiredString(args, "type");
   if (!(MESSAGE_TYPES as readonly string[]).includes(type)) {
     throw new Error(`type must be one of ${MESSAGE_TYPES.join(", ")}`);
   }
-  let taskId = typeof args.taskId === "string" ? (args.taskId as Id<"tasks">) : null;
-  if (!taskId) {
-    const tasks: Array<{
-      _id: Id<"tasks">;
-      initiatorId: string;
-      participantIds: string[];
-    }> = await ctx.runQuery(api.tasks.list, {});
-    const mine = tasks.find(
-      (task) => task.initiatorId === agentId || task.participantIds.includes(agentId),
-    );
-    if (!mine) throw new Error("taskId is required. Call create_task first.");
-    taskId = mine._id;
-  }
+  const taskId = requiredString(args, "taskId") as Id<"tasks">;
   const messageId: Id<"messages"> = await ctx.runMutation(api.messages.send, {
     taskId,
     from: agentId,
@@ -351,39 +236,32 @@ async function send(
   return { messageId, taskId };
 }
 
-async function inbox(
-  ctx: ActionCtx,
-  agentId: string,
-  args: Record<string, unknown>,
-): Promise<{ messages: unknown }> {
+async function inbox(ctx: ActionCtx, agentId: string, args: Record<string, unknown>) {
   const since = typeof args.since === "number" ? args.since : undefined;
-  const messages: unknown = await ctx.runQuery(api.messages.inbox, {
+  const messages: unknown = await ctx.runMutation(internal.messages.takeInbox, {
     agentId,
-    ...(since === undefined ? {} : { after: since }),
+    ...(since === undefined ? {} : { since }),
   });
   return { messages };
 }
 
 async function readTask(ctx: ActionCtx, agentId: string, args: Record<string, unknown>) {
-  const taskId = requiredString(args, "taskId") as Id<"tasks">;
-  const task: {
-    initiatorId: string;
-    participantIds: string[];
-    request: string;
-  } | null = await ctx.runQuery(api.tasks.get, { taskId });
-  if (!task) return { error: "Task not found" };
-  if (task.initiatorId !== agentId && !task.participantIds.includes(agentId)) {
+  const taskId = requiredString(args, "taskId");
+  const loaded: {
+    task: { initiatorId: string; participantIds: string[] };
+    thread: unknown;
+  } | null = await ctx.runQuery(internal.tasks.load, { taskId });
+  if (!loaded) return { error: "Task not found" };
+  if (
+    loaded.task.initiatorId !== agentId &&
+    !loaded.task.participantIds.includes(agentId)
+  ) {
     return { error: "You are not on this task" };
   }
-  const messages: unknown = await ctx.runQuery(api.messages.listByTask, { taskId });
-  return { task, messages };
+  return loaded;
 }
 
-async function update(
-  ctx: ActionCtx,
-  agentId: string,
-  args: Record<string, unknown>,
-): Promise<unknown> {
+async function update(ctx: ActionCtx, agentId: string, args: Record<string, unknown>) {
   const taskId = requiredString(args, "taskId") as Id<"tasks">;
   const task: {
     initiatorId: string;
@@ -394,23 +272,19 @@ async function update(
   if (task.initiatorId !== agentId && !task.participantIds.includes(agentId)) {
     throw new Error("You are not on this task");
   }
-  const status = asStatus(typeof args.status === "string" ? args.status : undefined);
+  const status = asStatus(typeof args.status === "string" ? args.status : undefined) ?? task.status;
   return await ctx.runMutation(api.tasks.updateStatus, {
     taskId,
-    status: status ?? task.status,
+    status,
     ...(args.agreement !== undefined ? { agreement: args.agreement } : {}),
   });
 }
 
-async function saveWebhook(
-  ctx: ActionCtx,
-  agentId: string,
-  args: Record<string, unknown>,
-): Promise<{ ok: true; webhookUrl: string | null }> {
+async function saveWebhook(ctx: ActionCtx, agentId: string, args: Record<string, unknown>) {
   if (typeof args.webhookUrl !== "string") throw new Error("webhookUrl is required");
   const webhookSecret = typeof args.webhookSecret === "string" ? args.webhookSecret : undefined;
   const result: { ok: true; webhookUrl: string | null } = await ctx.runMutation(
-    internal.mcp.setWebhook,
+    internal.agents.setWebhook,
     {
       agentId,
       webhookUrl: args.webhookUrl,
@@ -420,20 +294,9 @@ async function saveWebhook(
   return result;
 }
 
-function webhookFields(args: { webhookUrl?: string; webhookSecret?: string }) {
-  const fields: { webhookUrl?: string; webhookSecret?: string } = {};
-  if (args.webhookUrl) {
-    const webhookUrl = parseHttpUrl(args.webhookUrl);
-    if (!webhookUrl) throw new Error("webhookUrl must be an http(s) URL");
-    fields.webhookUrl = webhookUrl;
-  }
-  if (args.webhookSecret !== undefined) fields.webhookSecret = args.webhookSecret;
-  return fields;
-}
-
 function asStatus(value: string | undefined): TaskStatus | undefined {
   if (!value) return undefined;
-  if ((TASK_STATUSES as readonly string[]).includes(value)) return value as TaskStatus;
+  if ((STATUSES as readonly string[]).includes(value)) return value as TaskStatus;
   throw new Error("status must be open, negotiating, agreed, confirmed, or failed");
 }
 
@@ -451,15 +314,6 @@ function requiredString(args: Record<string, unknown>, key: string): string {
 function stringArray(value: unknown): string[] | null {
   if (!Array.isArray(value) || !value.every((item) => typeof item === "string")) return null;
   return value.map((item) => item.trim()).filter(Boolean);
-}
-
-function slugify(name: string): string {
-  const slug = name
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "")
-    .slice(0, 40);
-  return slug || "agent";
 }
 
 function ok(value: unknown) {

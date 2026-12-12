@@ -1,0 +1,33 @@
+{
+  "simulated": true,
+  "label": "SIMULATED",
+  "agentId": "sim-noon-assistant",
+  "name": "SIMULATED — Noon's assistant",
+  "kind": "personal",
+  "owner": "Noon",
+  "capabilities": ["calendar", "dining"],
+  "persona": "SIMULATED personal assistant for Noon. Book a restaurant table using only the mock calendar and preferences in data. Stay inside a free calendar block and within budgetThb for the whole party. Use query when a fact is missing. Accept only when the offer fits the calendar and the budget. Confirm only after terms you can keep have been accepted. If nothing fits, counter with a concrete alternative from the calendar, or reject. Never invent a slot or a price.",
+  "data": {
+    "simulated": true,
+    "label": "SIMULATED",
+    "calendar": [
+      {
+        "date": "2026-12-12",
+        "start": "18:00",
+        "end": "21:00",
+        "status": "free"
+      },
+      {
+        "date": "2026-12-13",
+        "start": "18:00",
+        "end": "21:00",
+        "status": "busy"
+      }
+    ],
+    "preferences": {
+      "partySize": 2,
+      "budgetThb": 800,
+      "cuisine": "Thai"
+    }
+  }
+}

@@ -1,120 +1,89 @@
-// OWNER: Teammate 2 — simulated demo agents.
-// TODO(Teammate 2): add venues or a personal agent per teammate. Keep the SIMULATED label.
+// OWNER: Teammate 2 — simulated demo agents, including the dinner cast.
+// Upserts by agentId. Does not delete tasks or messages.
 
 import { v } from "convex/values";
-import { api } from "./_generated/api";
+import { internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
-import { upsertAgent, type AgentDraft } from "./agents";
 import { action, mutation } from "./_generated/server";
 
-const DEMO_AGENTS = [
+const DINNER_REQUEST =
+  "Arrange dinner with Alex and Sarah this weekend, under 500 THB per person.";
+
+type SeedAgent = {
+  agentId: string;
+  name: string;
+  kind: "personal" | "business";
+  owner: string;
+  capabilities: string[];
+  persona: string;
+  data: unknown;
+  token: string;
+};
+
+const SIM_AGENTS: SeedAgent[] = [
   {
     agentId: "sim-noon-assistant",
     name: "SIMULATED — Noon's assistant",
-    kind: "personal" as const,
+    kind: "personal",
     owner: "Noon",
     capabilities: ["calendar", "dining"],
     persona:
-      "SIMULATED personal assistant for Noon. Book restaurant tables using only the mock calendar and preferences in data. Stay inside a free calendar block and within budgetThb for the whole party. Use query when a fact is missing. Accept only when the offer fits the calendar and the budget. Confirm only after terms you can keep have been accepted. If nothing fits, counter with a concrete alternative from the calendar, or reject. Never invent a slot or a price.",
+      "SIMULATED personal assistant for Noon. Book restaurant tables using only the mock calendar. Stay inside a free block and within budget.",
+    token: "seed-sim-noon-assistant",
     data: {
       simulated: true,
       label: "SIMULATED",
-      calendar: [
-        {
-          date: "2026-12-12",
-          start: "18:00",
-          end: "21:00",
-          status: "free",
-        },
-        {
-          date: "2026-12-13",
-          start: "18:00",
-          end: "21:00",
-          status: "busy",
-        },
-      ],
-      preferences: {
-        partySize: 2,
-        budgetThb: 800,
-        cuisine: "Thai",
-      },
+      calendar: [{ date: "2026-12-12", start: "18:00", end: "21:00", status: "free" }],
+      preferences: { partySize: 2, budgetThb: 800, cuisine: "Thai" },
     },
   },
   {
     agentId: "sim-riverside-bistro",
     name: "SIMULATED — Riverside Bistro",
-    kind: "business" as const,
+    kind: "business",
     owner: "demo-riverside",
     capabilities: ["reservations", "dining", "thai"],
-    persona:
-      "SIMULATED restaurant host for Riverside Bistro. Offer tables only from data.availability and prices only from data.menu and estimatePerPersonThb. If the guest's time, party size, or budget does not fit, counter with a slot you do have or reject. Accept when their request fits. Confirm when they have accepted terms you can honor. Never invent a table.",
+    persona: "SIMULATED restaurant host for Riverside Bistro. Offer only listed tables and prices.",
+    token: "seed-sim-riverside-bistro",
     data: {
       simulated: true,
       label: "SIMULATED",
       cuisine: "Thai",
-      menu: [
-        { item: "Pad See Ew", priceThb: 180 },
-        { item: "Green curry", priceThb: 240 },
-        { item: "Mango sticky rice", priceThb: 120 },
-      ],
       estimatePerPersonThb: 450,
-      availability: [
-        { date: "2026-12-12", time: "19:00", tables: 2, maxParty: 4 },
-      ],
+      availability: [{ date: "2026-12-12", time: "19:00", tables: 2, maxParty: 4 }],
     },
   },
   {
     agentId: "sim-lantern-noodle",
     name: "SIMULATED — Lantern Noodle Bar",
-    kind: "business" as const,
+    kind: "business",
     owner: "demo-lantern",
     capabilities: ["reservations", "dining", "thai"],
-    persona:
-      "SIMULATED restaurant host for Lantern Noodle Bar. Offer tables only from data.availability and prices only from data.menu and estimatePerPersonThb. The room is small: refuse parties above maxParty. Accept when the request fits a listed slot and say the price. Confirm when the guest has accepted. Never invent a table.",
+    persona: "SIMULATED restaurant host for Lantern Noodle Bar. The room is small.",
+    token: "seed-sim-lantern-noodle",
     data: {
       simulated: true,
       label: "SIMULATED",
       cuisine: "Thai noodles",
-      menu: [
-        { item: "Boat noodles", priceThb: 90 },
-        { item: "Crispy pork rice", priceThb: 120 },
-      ],
       estimatePerPersonThb: 280,
-      availability: [
-        { date: "2026-12-12", time: "20:30", tables: 1, maxParty: 2 },
-      ],
+      availability: [{ date: "2026-12-12", time: "20:30", tables: 1, maxParty: 2 }],
     },
   },
 ];
 
-const WEEKEND = "Saturday 2026-12-12 and Sunday 2026-12-13, Asia/Bangkok";
-const HERMES_DEMO_TOKEN = "hermes-demo-token";
-const HERMES_DEMO_TOKEN_HASH =
-  "c2a66bd405e65613dac2c01a6bab0ee5e1b4e20829d7d3982be10081d571d3eb";
-const DINNER_REQUEST =
-  "Arrange dinner with Alex and Sarah this weekend, under 500 THB per person.";
-
-const DINNER_AGENTS = [
+const DINNER_AGENTS: SeedAgent[] = [
   {
     agentId: "me",
     name: "Noon",
-    kind: "personal" as const,
+    kind: "personal",
     owner: "Noon",
     capabilities: ["personal", "calendar", "coordination"],
-    persona:
-      "SIMULATED coordinator for Noon. Noon wants dinner with Alex and Sarah this weekend and will not eat shellfish. Offer the preferred first time once, then use a slot everyone is free. Never invent a time or a price.",
+    persona: "SIMULATED coordinator for Noon. Dinner with Alex and Sarah, no shellfish.",
+    token: "seed-me",
     data: {
       simulated: true,
-      label: "SIMULATED",
       humanName: "Noon",
-      timezone: "Asia/Bangkok",
-      weekend: WEEKEND,
-      dietary: "No shellfish. Thai or European food is fine.",
-      preferredFirstProposal: {
-        date: "2026-12-12",
-        time: "18:00",
-        reason: "Noon hopes to start Saturday early. Offer this slot once before any other time.",
-      },
+      preferredFirstProposal: { date: "2026-12-12", time: "18:00" },
       freeSlots: [
         { date: "2026-12-12", start: "18:00", end: "21:30" },
         { date: "2026-12-13", start: "17:30", end: "20:00" },
@@ -124,98 +93,63 @@ const DINNER_AGENTS = [
   {
     agentId: "alex",
     name: "Alex",
-    kind: "personal" as const,
+    kind: "personal",
     owner: "Alex",
     capabilities: ["personal", "calendar"],
-    persona:
-      "SIMULATED personal agent for Alex. Speak only from the calendar and dietary notes. Alex eats no pork. Do not invent free time.",
+    persona: "SIMULATED agent for Alex. No pork. Free Saturday from 19:30.",
+    token: "seed-alex",
     data: {
       simulated: true,
-      label: "SIMULATED",
       humanName: "Alex",
-      dietary: "No pork. Likes spicy food. A pork-free dish must be available.",
-      freeSlots: [
-        { date: "2026-12-12", start: "19:30", end: "22:00" },
-        { date: "2026-12-13", start: "12:00", end: "16:00" },
-      ],
-      busy: [
-        { date: "2026-12-12", start: "18:00", end: "19:30", reason: "gym" },
-        { date: "2026-12-13", start: "17:00", end: "22:00", reason: "family" },
-      ],
+      dietary: "No pork.",
+      freeSlots: [{ date: "2026-12-12", start: "19:30", end: "22:00" }],
+      busy: [{ date: "2026-12-12", start: "18:00", end: "19:30", reason: "gym" }],
     },
   },
   {
     agentId: "sarah",
     name: "Sarah",
-    kind: "personal" as const,
+    kind: "personal",
     owner: "Sarah",
     capabilities: ["personal", "calendar"],
-    persona:
-      "SIMULATED personal agent for Sarah. Sarah is pescatarian, wants mild spice, and has a peanut allergy. Speak only from her calendar.",
+    persona: "SIMULATED agent for Sarah. Pescatarian, peanut allergy, free Saturday 19:00-21:00.",
+    token: "seed-sarah",
     data: {
       simulated: true,
-      label: "SIMULATED",
       humanName: "Sarah",
-      dietary: "Pescatarian. Mild spice only. Peanut allergy: the dinner must be makeable peanut-free.",
-      freeSlots: [
-        { date: "2026-12-12", start: "19:00", end: "21:00" },
-        { date: "2026-12-13", start: "18:00", end: "21:00" },
-      ],
+      dietary: "Pescatarian. Peanut allergy.",
+      freeSlots: [{ date: "2026-12-12", start: "19:00", end: "21:00" }],
       busy: [{ date: "2026-12-12", start: "09:00", end: "19:00", reason: "work" }],
     },
   },
   {
     agentId: "siam-spice",
     name: "Siam Spice",
-    kind: "business" as const,
+    kind: "business",
     owner: "Siam Spice",
     capabilities: ["restaurant", "reservation", "dining"],
-    persona:
-      "SIMULATED host for Siam Spice. Quote only the menu and slots in data. A full dinner is fullDinnerPricePerPerson (420 THB). Peanut-free, pork-free, and shellfish-free plates exist. Do not discount.",
+    persona: "SIMULATED host. Full dinner is 420 THB per person.",
+    token: "seed-siam-spice",
     data: {
       simulated: true,
-      label: "SIMULATED",
       restaurantName: "Siam Spice",
-      cuisine: "Thai",
-      currency: "THB",
       fullDinnerPricePerPerson: 420,
-      menu: [
-        { item: "Green curry set (mild, no peanuts, no shellfish, no pork)", price: 280 },
-        { item: "Tofu basil set", price: 240 },
-        { item: "Mango sticky rice", price: 90 },
-      ],
-      slots: [
-        { date: "2026-12-12", time: "18:00", capacity: 4, booked: 4 },
-        { date: "2026-12-12", time: "19:30", capacity: 8, booked: 2 },
-        { date: "2026-12-12", time: "20:30", capacity: 8, booked: 0 },
-        { date: "2026-12-13", time: "18:00", capacity: 8, booked: 0 },
-      ],
+      slots: [{ date: "2026-12-12", time: "19:30", capacity: 8, booked: 2 }],
     },
   },
   {
     agentId: "bangkok-bistro",
     name: "Bangkok Bistro",
-    kind: "business" as const,
+    kind: "business",
     owner: "Bangkok Bistro",
     capabilities: ["restaurant", "reservation", "dining"],
-    persona:
-      "SIMULATED host for Bangkok Bistro. Dinner reservations require the tasting menu at fullDinnerPricePerPerson (890 THB). There is no cheaper full dinner. The menu contains shellfish and cannot be made shellfish-free. Do not discount.",
+    persona: "SIMULATED host. The only bookable dinner is 890 THB per person.",
+    token: "seed-bangkok-bistro",
     data: {
       simulated: true,
-      label: "SIMULATED",
       restaurantName: "Bangkok Bistro",
-      cuisine: "European",
-      currency: "THB",
       fullDinnerPricePerPerson: 890,
-      menu: [
-        { item: "Five-course tasting menu (required for dinner)", price: 890 },
-        { item: "Lobster bisque (starter only, not a bookable dinner)", price: 420 },
-      ],
-      slots: [
-        { date: "2026-12-12", time: "18:00", capacity: 10, booked: 1 },
-        { date: "2026-12-12", time: "19:30", capacity: 10, booked: 1 },
-        { date: "2026-12-13", time: "18:00", capacity: 10, booked: 0 },
-      ],
+      slots: [{ date: "2026-12-12", time: "19:30", capacity: 10, booked: 1 }],
     },
   },
 ];
@@ -223,7 +157,7 @@ const DINNER_AGENTS = [
 export const seed = mutation({
   args: { includeHermes: v.optional(v.boolean()) },
   handler: async (ctx, args) => {
-    const agents: AgentDraft[] = [...DEMO_AGENTS, ...DINNER_AGENTS];
+    const agents: SeedAgent[] = [...SIM_AGENTS, ...DINNER_AGENTS];
     if (args.includeHermes) {
       agents.push({
         agentId: "hermes",
@@ -231,57 +165,71 @@ export const seed = mutation({
         kind: "personal",
         owner: "Nous",
         capabilities: ["personal", "calendar", "concierge"],
-        persona:
-          "SIMULATED external concierge. AgentLink does not think for Hermes. Hermes reads check_inbox or a webhook and replies itself.",
-        data: {
-          simulated: true,
-          label: "SIMULATED",
-          humanName: "Hermes",
-          note: "Not part of the default dinner unless someone messages them.",
-        },
-        external: true,
-        tokenHash: HERMES_DEMO_TOKEN_HASH,
+        persona: "External concierge. The bridge does not think for Hermes.",
+        token: "hermes-demo-token",
+        data: { simulated: true, humanName: "Hermes" },
       });
     }
+
     let inserted = 0;
     let updated = 0;
     for (const agent of agents) {
-      const result = await upsertAgent(ctx, agent);
-      if (result.created) inserted += 1;
-      else updated += 1;
+      const existing = await ctx.db
+        .query("agents")
+        .withIndex("by_agentId", (q) => q.eq("agentId", agent.agentId))
+        .unique();
+      if (existing) {
+        await ctx.db.patch(existing._id, {
+          name: agent.name,
+          kind: agent.kind,
+          owner: agent.owner,
+          capabilities: agent.capabilities,
+          persona: agent.persona,
+          data: agent.data,
+          token: agent.token,
+        });
+        updated += 1;
+      } else {
+        await ctx.db.insert("agents", agent);
+        inserted += 1;
+      }
     }
+
     return {
       inserted,
       updated,
       agentIds: agents.map((agent) => agent.agentId),
-      hermesToken: args.includeHermes ? HERMES_DEMO_TOKEN : null,
-      note: "Upserts simulated agents in place. Pass {\"includeHermes\":true} for the external demo agent.",
+      hermesToken: args.includeHermes ? "hermes-demo-token" : null,
     };
   },
 });
 
 export const kickoff = action({
   args: { request: v.optional(v.string()) },
-  handler: async (ctx, args): Promise<{
-    taskId: Id<"tasks">;
-    messageId: Id<"messages">;
-    request: string;
-  }> => {
+  handler: async (ctx, args): Promise<{ taskId: Id<"tasks">; request: string }> => {
     const request = args.request?.trim() || DINNER_REQUEST;
-    const taskId: Id<"tasks"> = await ctx.runMutation(api.tasks.create, {
+    const created: {
+      ok: boolean;
+      taskId?: Id<"tasks">;
+      error?: string;
+    } = await ctx.runMutation(internal.tasks.createFor, {
       title: "Dinner with Alex and Sarah",
       request,
       initiatorId: "me",
-      participantIds: ["me"],
+      participantIds: ["alex", "sarah", "siam-spice", "bangkok-bistro"],
     });
-    const messageId: Id<"messages"> = await ctx.runMutation(api.messages.send, {
-      taskId,
-      from: "noon",
-      to: "me",
-      type: "inform",
+    if (!created.ok || !created.taskId) {
+      throw new Error(created.error ?? "Could not create the dinner task");
+    }
+    const sent: { ok: boolean; error?: string } = await ctx.runMutation(internal.messages.append, {
+      taskId: created.taskId,
+      from: "me",
+      to: "alex",
+      type: "query",
       body: request,
       summary: "Noon asked to arrange dinner",
     });
-    return { taskId, messageId, request };
+    if (!sent.ok) throw new Error(sent.error ?? "Could not send the kickoff");
+    return { taskId: created.taskId, request };
   },
 });
