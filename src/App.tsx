@@ -1,5 +1,5 @@
 // OWNER: Teammate 3 — dashboard shell.
-// TODO: Teammate 3 — task selection, empty-state polish, and a mobile pass.
+// TODO: Teammate 3 — task selection and empty-state polish.
 
 import { Component, type ErrorInfo, type ReactNode } from "react";
 import { AgentGraph } from "./components/AgentGraph";
@@ -48,7 +48,7 @@ export default function App({ connected }: { connected: boolean }) {
   const deployment = deploymentLabel();
 
   return (
-    <div className="min-h-screen bg-stone-950 text-stone-100">
+    <div className="min-h-screen overflow-x-hidden bg-stone-950 text-stone-100">
       <header className="border-b border-stone-800 px-6 py-5">
         <div className="mx-auto flex max-w-6xl flex-wrap items-end justify-between gap-3">
           <div>
@@ -69,7 +69,7 @@ export default function App({ connected }: { connected: boolean }) {
         </div>
       </header>
 
-      <main className="mx-auto flex max-w-6xl flex-col gap-4 px-6 py-6">
+      <main className="mx-auto flex w-full min-w-0 max-w-6xl flex-col gap-4 px-4 py-6 sm:px-6">
         {!connected ? (
           <p className="rounded-md border border-amber-900/80 bg-amber-950/40 px-4 py-3 text-sm text-amber-100">
             <span className="font-medium">VITE_CONVEX_URL is not set.</span> Copy{" "}
@@ -82,7 +82,7 @@ export default function App({ connected }: { connected: boolean }) {
         <DashboardErrorBoundary>
           <TaskForm live={connected} />
           <StatusBar live={connected} />
-          <div className="grid gap-4 lg:grid-cols-2">
+          <div className="grid min-w-0 gap-4 lg:grid-cols-2">
             <AgentGraph live={connected} />
             <MessageFeed live={connected} />
           </div>

@@ -48,24 +48,24 @@ function FeedList({
   }
 
   return (
-    <ol className="max-h-[420px] space-y-3 overflow-auto pr-1">
+    <ol className="max-h-[420px] min-w-0 space-y-3 overflow-auto pr-1">
       {messages.map((message) => (
-        <li key={message.id} className="rounded-md border border-stone-800 bg-stone-950/70 p-3">
-          <div className="flex flex-wrap items-center gap-2 text-xs">
+        <li key={message.id} className="min-w-0 rounded-md border border-stone-800 bg-stone-950/70 p-3">
+          <div className="flex min-w-0 flex-wrap items-center gap-2 text-xs">
             <span
               className={`rounded px-1.5 py-0.5 font-medium ${typeClass[message.type] ?? "bg-stone-800 text-stone-200"}`}
             >
               {message.type}
             </span>
-            <span className="text-stone-400">
+            <span className="min-w-0 break-all text-stone-400">
               {message.from} → {message.to}
             </span>
             <span className="ml-auto text-stone-500">{formatTime(message.createdAt)}</span>
           </div>
           {message.summary ? (
-            <p className="mt-2 text-sm text-stone-100">{message.summary}</p>
+            <p className="mt-2 break-words text-sm text-stone-100">{message.summary}</p>
           ) : null}
-          <p className="mt-1 text-sm text-stone-300">{message.body}</p>
+          <p className="mt-1 break-words text-sm text-stone-300">{message.body}</p>
         </li>
       ))}
     </ol>

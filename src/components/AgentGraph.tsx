@@ -47,12 +47,12 @@ function GraphCanvas({
   caption: string;
 }) {
   const frame = useRef<HTMLDivElement>(null);
-  const [width, setWidth] = useState(640);
+  const [width, setWidth] = useState(0);
 
   useEffect(() => {
     const element = frame.current;
     if (!element) return;
-    const update = () => setWidth(Math.max(280, element.clientWidth));
+    const update = () => setWidth(element.clientWidth);
     update();
     const observer = new ResizeObserver(update);
     observer.observe(element);
@@ -67,24 +67,29 @@ function GraphCanvas({
           No agents yet. Run <code className="text-amber-200">npx convex run seed:seed</code>.
         </p>
       ) : (
-        <div ref={frame} className="h-[420px] overflow-hidden rounded-md bg-stone-950">
-          <ForceGraph2D
-            graphData={{ nodes, links }}
-            width={width}
-            height={420}
-            backgroundColor="#0c0a09"
-            nodeRelSize={7}
-            nodeLabel={(node) => `${String(node.name)} (${String(node.kind)})`}
-            nodeColor={(node) => (node.kind === "business" ? "#34d399" : "#fbbf24")}
-            linkColor={() => "#78716c"}
-            linkDirectionalArrowLength={4}
-            linkDirectionalArrowRelPos={1}
-            linkLabel={(link) => String(link.label ?? "")}
-            cooldownTicks={80}
-          />
+        <div
+          ref={frame}
+          className="h-[420px] w-full min-w-0 overflow-hidden rounded-md bg-stone-950"
+        >
+          {width > 0 ? (
+            <ForceGraph2D
+              graphData={{ nodes, links }}
+              width={width}
+              height={420}
+              backgroundColor="#0c0a09"
+              nodeRelSize={7}
+              nodeLabel={(node) => `${String(node.name)} (${String(node.kind)})`}
+              nodeColor={(node) => (node.kind === "business" ? "#34d399" : "#fbbf24")}
+              linkColor={() => "#78716c"}
+              linkDirectionalArrowLength={4}
+              linkDirectionalArrowRelPos={1}
+              linkLabel={(link) => String(link.label ?? "")}
+              cooldownTicks={80}
+            />
+          ) : null}
         </div>
       )}
-      <ul className="flex flex-wrap gap-2 text-xs">
+      <ul className="flex min-w-0 flex-wrap gap-2 text-xs">
         {nodes.map((node) => (
           <li
             key={node.id}
