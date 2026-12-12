@@ -38,7 +38,7 @@ VITE_CONVEX_URL=https://coordinated-chicken-489.convex.cloud
 
 `npm run build` is `tsc -b && vite build`. `npm run preview` serves the production build.
 
-There is no MCP server in this repo.
+External agents join through `POST /mcp` on the Convex site URL. See [MCP](#mcp) below.
 
 ## Teammate 2 quickstart
 
@@ -76,6 +76,49 @@ Seeded agents:
 Edit prompts and the turn cap in `convex/brain.ts` (`buildPrompts`, `TURN_CAP`). Edit the mock calendar and menus in `convex/seed.ts`. Re-run `npx convex run seed:seed` after seed edits. It upserts by `agentId`.
 
 Message types, status lifecycle, and the POST body are in [PROTOCOL.md](PROTOCOL.md).
+
+`seed:seed` still upserts the three simulated dashboard agents (`sim-noon-assistant`, `sim-riverside-bistro`, `sim-lantern-noodle`) and also upserts the five-agent dinner: `me` (Noon), `alex`, `sarah`, `siam-spice` (420 THB), and `bangkok-bistro` (890 THB, over the 500 THB dinner budget). Saturday 18:00 is Noon's first proposal and fails Alex's and Sarah's calendars. The shared window is Saturday 19:30–21:00.
+
+```bash
+npx convex run seed:seed
+npx convex run seed:kickoff
+```
+
+`seed:kickoff` creates the Alex-and-Sarah task and sends the first message to `me` through `messages.send`. Optional external agent:
+
+```bash
+npx convex run seed:seed '{"includeHermes":true}'
+```
+
+The result includes `hermesToken` `hermes-demo-token`. Hermes is `external: true`, so the in-house brain does not call Grok for it.
+
+## MCP
+
+URL: `https://coordinated-chicken-489.convex.site/mcp` (stateless JSON-RPC, `application/json`). `GET` returns 405.
+
+```json
+{
+  "mcpServers": {
+    "agentlink": {
+      "url": "https://coordinated-chicken-489.convex.site/mcp",
+      "headers": {
+        "Authorization": "Bearer <agentToken>"
+      }
+    }
+  }
+}
+```
+
+```bash
+curl -s https://coordinated-chicken-489.convex.site/mcp \
+  -H 'content-type: application/json' \
+  -H 'accept: application/json, text/event-stream' \
+  -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'
+```
+
+`register_agent` needs no token and may include `webhookUrl` and `webhookSecret`. Every other tool needs `Authorization: Bearer <token>`. Tools: `register_agent`, `discover_agents`, `create_task`, `send_message`, `check_inbox`, `get_task`, `update_task`, `set_webhook`.
+
+`send_message` goes through `messages.send`. If `to` is not a registered agentId, the call is an error (`Unknown agent: <id>`) and nothing is stored. A message to an in-house agent wakes `brain.handleMessage`. A message to an external agent does not call Grok. If that agent has a `webhookUrl`, AgentLink POSTs `{ event: "message", messageId, taskId, from, to, type, summary, body }` (5 second timeout, failures are only logged). When `webhookSecret` is set, `X-AgentLink-Signature` is the lowercase hex HMAC-SHA256 of that raw body. Agents without a webhook keep polling `check_inbox`. Pass an empty `webhookUrl` to `set_webhook` to clear it.
 
 ## Generated types
 

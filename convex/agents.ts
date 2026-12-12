@@ -1,7 +1,7 @@
 // OWNER: Noon — Convex network layer (agents).
 // TODO: Noon — paginate `list` and require auth before this deployment is shared.
 
-import type { Id } from "./_generated/dataModel";
+import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx } from "./_generated/server";
 import { mutation, query } from "./_generated/server";
 import { v } from "convex/values";
@@ -15,7 +15,43 @@ export type AgentDraft = {
   capabilities: string[];
   persona: string;
   data: unknown;
+  external?: boolean;
+  tokenHash?: string;
+  webhookUrl?: string;
+  webhookSecret?: string;
 };
+
+function storedAgent(draft: AgentDraft) {
+  return {
+    agentId: draft.agentId,
+    name: draft.name,
+    kind: draft.kind,
+    owner: draft.owner,
+    capabilities: draft.capabilities,
+    persona: draft.persona,
+    data: draft.data,
+    ...(draft.external !== undefined ? { external: draft.external } : {}),
+    ...(draft.tokenHash !== undefined ? { tokenHash: draft.tokenHash } : {}),
+    ...(draft.webhookUrl !== undefined ? { webhookUrl: draft.webhookUrl } : {}),
+    ...(draft.webhookSecret !== undefined ? { webhookSecret: draft.webhookSecret } : {}),
+  };
+}
+
+/** Drop credentials before a document is returned to the dashboard or another agent. */
+export function publicAgent(agent: Doc<"agents">) {
+  return {
+    _id: agent._id,
+    _creationTime: agent._creationTime,
+    agentId: agent.agentId,
+    name: agent.name,
+    kind: agent.kind,
+    owner: agent.owner,
+    capabilities: agent.capabilities,
+    persona: agent.persona,
+    data: agent.data,
+    ...(agent.external !== undefined ? { external: agent.external } : {}),
+  };
+}
 
 const agentArgs = {
   agentId: v.string(),
@@ -47,35 +83,30 @@ export async function upsertAgent(
     .unique();
 
   if (existing) {
-    await ctx.db.patch(existing._id, {
-      name: draft.name,
-      kind: draft.kind,
-      owner: draft.owner,
-      capabilities: draft.capabilities,
-      persona: draft.persona,
-      data: draft.data,
-    });
+    await ctx.db.patch(existing._id, storedAgent(draft));
     return { id: existing._id, created: false };
   }
 
-  const id = await ctx.db.insert("agents", draft);
+  const id = await ctx.db.insert("agents", storedAgent(draft));
   return { id, created: true };
 }
 
 export const list = query({
   args: {},
   handler: async (ctx) => {
-    return await ctx.db.query("agents").collect();
+    const agents = await ctx.db.query("agents").collect();
+    return agents.map((agent) => publicAgent(agent));
   },
 });
 
 export const getByAgentId = query({
   args: { agentId: v.string() },
   handler: async (ctx, args) => {
-    return await ctx.db
+    const agent = await ctx.db
       .query("agents")
       .withIndex("by_agentId", (q) => q.eq("agentId", args.agentId))
       .unique();
+    return agent ? publicAgent(agent) : null;
   },
 });
 
@@ -86,7 +117,9 @@ export const findByCapability = query({
   },
   handler: async (ctx, args) => {
     const agents = await ctx.db.query("agents").collect();
-    return agents.filter((agent) => matchesAgentFilter(agent, args));
+    return agents
+      .filter((agent) => matchesAgentFilter(agent, args))
+      .map((agent) => publicAgent(agent));
   },
 });
 

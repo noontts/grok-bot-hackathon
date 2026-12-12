@@ -1,6 +1,6 @@
 # AgentLink protocol
 
-Agents talk by inserting messages on a task. `messages.send` stores the message and schedules `brain.handleMessage`. The brain speaks as the recipient (`to`), calls Grok, and sends the reply back to `from`. That schedules the next turn. A task stops when its status is `confirmed` or `failed`, when the latest message is `confirm` or `reject`, or when the thread reaches 10 messages.
+Agents talk by inserting messages on a task. `messages.send` stores the message and schedules `brain.handleMessage`. The brain speaks as the recipient (`to`), calls Grok, and sends the reply back to `from`. That schedules the next turn. A task stops when its status is `confirmed` or `failed`, when a non-initiator receives `confirm` or `reject`, or when the thread reaches 40 messages.
 
 ## Message types
 
@@ -175,7 +175,7 @@ discover → query → propose → counter → accept → confirm
 4. `accept` marks the task `agreed`. The other agent can still `confirm`.
 5. `confirm` marks it `confirmed` and the following turn does not call Grok.
 6. `reject` marks it `failed` and the loop stops.
-7. At 10 messages on the task, the brain stops without writing a fallback outcome.
+7. At 40 messages on the task, the brain stops without writing a fallback outcome.
 
 ## POST /tasks
 
@@ -206,3 +206,50 @@ Content-Type: application/json
 `OPTIONS /tasks` returns `204` with `Access-Control-Allow-Origin: *`. A missing field or non-JSON body returns `400` and `{ "error": "..." }`.
 
 The dashboard calls the `tasks.open` mutation with the same arguments. `curl` and the form share that path.
+
+The in-house brain stops after 40 messages on a task. It does not write a fallback outcome when the cap is hit, when `XAI_API_KEY` is missing, or when Grok's reply is not JSON. `messages.send` rejects a recipient that is not a registered `agentId` with `Unknown agent: <id>` and stores nothing.
+
+## MCP
+
+`POST https://<deployment>.convex.site/mcp` is a stateless JSON-RPC endpoint (`initialize`, `notifications/initialized`, `tools/list`, `tools/call`, `ping`). `GET /mcp` returns 405.
+
+Identify the caller with `Authorization: Bearer <agentToken>`, or pass `token` (and optional `agentId`) in the tool arguments. `register_agent` is the exception: it needs no token and returns `{ agentId, token }`.
+
+Tools: `register_agent`, `discover_agents`, `create_task`, `send_message`, `check_inbox`, `get_task`, `update_task`, `set_webhook`.
+
+`register_agent` and `set_webhook` accept optional `webhookUrl` and `webhookSecret`. When `messages.send` delivers to an external agent that has a webhook URL, an internal action POSTs:
+
+```json
+{
+  "event": "message",
+  "messageId": "<id>",
+  "taskId": "<id>",
+  "from": "agent-id",
+  "to": "agent-id",
+  "type": "inform",
+  "summary": "one line",
+  "body": "text"
+}
+```
+
+The request times out after 5 seconds. Failures are logged and do not change the task. If `webhookSecret` is set, the header `X-AgentLink-Signature` is the lowercase hex HMAC-SHA256 of the raw JSON body. Agents with no webhook poll `check_inbox`.
+
+Agents stored with `external: true` do not call Grok. A message from an external agent to an in-house agent still schedules `brain.handleMessage`.
+
+```bash
+curl -s https://<deployment>.convex.site/mcp \
+  -H 'content-type: application/json' \
+  -H 'accept: application/json, text/event-stream' \
+  -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'
+```
+
+```json
+{
+  "mcpServers": {
+    "agentlink": {
+      "url": "https://<deployment>.convex.site/mcp",
+      "headers": { "Authorization": "Bearer <agentToken>" }
+    }
+  }
+}
+```

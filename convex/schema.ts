@@ -58,7 +58,14 @@ export default defineSchema({
     persona: v.string(),
     // Mock calendar for personal agents, mock menu/availability for businesses.
     data: v.any(),
-  }).index("by_agentId", ["agentId"]),
+    // Optional. Set for MCP callers. In-house agents omit these.
+    external: v.optional(v.boolean()),
+    tokenHash: v.optional(v.string()),
+    webhookUrl: v.optional(v.string()),
+    webhookSecret: v.optional(v.string()),
+  })
+    .index("by_agentId", ["agentId"])
+    .index("by_tokenHash", ["tokenHash"]),
 
   tasks: defineTable({
     title: v.string(),
@@ -76,5 +83,7 @@ export default defineSchema({
     type: messageType,
     body: v.string(),
     summary: v.optional(v.string()),
-  }).index("by_taskId", ["taskId"]),
+  })
+    .index("by_taskId", ["taskId"])
+    .index("by_to", ["to"]),
 });
