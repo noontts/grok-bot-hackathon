@@ -8,11 +8,18 @@ import { api } from "../../convex/_generated/api";
 import { previewAgents, previewMessages } from "../previewData";
 import { Panel } from "./Panel";
 
+const ONLINE_MS = 30_000;
+
 type GraphNode = {
   id: string;
   name: string;
   kind: "personal" | "business";
+  online: boolean;
 };
+
+function isOnline(lastSeen: number | null | undefined): boolean {
+  return typeof lastSeen === "number" && Date.now() - lastSeen < ONLINE_MS;
+}
 
 type GraphLink = {
   source: string;
@@ -64,7 +71,7 @@ function GraphCanvas({
       <p className="text-xs text-stone-400">{caption}</p>
       {nodes.length === 0 ? (
         <p className="text-sm text-stone-300">
-          No agents yet. Run <code className="text-amber-200">npx convex run seed:seed</code>.
+          No agents yet. Start the example agents so they register on the bridge.
         </p>
       ) : (
         <div
@@ -84,6 +91,15 @@ function GraphCanvas({
               linkDirectionalArrowLength={4}
               linkDirectionalArrowRelPos={1}
               linkLabel={(link) => String(link.label ?? "")}
+              nodeCanvasObjectMode={() => "after"}
+              nodeCanvasObject={(node, ctx) => {
+                if (typeof node.x !== "number" || typeof node.y !== "number") return;
+                const online = node.online === true;
+                ctx.beginPath();
+                ctx.arc(node.x + 6, node.y - 6, 2.6, 0, 2 * Math.PI);
+                ctx.fillStyle = online ? "#34d399" : "#57534e";
+                ctx.fill();
+              }}
               cooldownTicks={80}
             />
           ) : null}
@@ -93,8 +109,12 @@ function GraphCanvas({
         {nodes.map((node) => (
           <li
             key={node.id}
-            className="rounded-full border border-stone-700 px-2 py-1 text-stone-200"
+            className="inline-flex items-center gap-1.5 rounded-full border border-stone-700 px-2 py-1 text-stone-200"
           >
+            <span
+              className={`inline-block h-2 w-2 rounded-full ${node.online ? "bg-emerald-400" : "bg-stone-600"}`}
+              title={node.online ? "Seen in the last 30 seconds" : "Offline"}
+            />
             <span
               className={
                 node.kind === "business" ? "text-emerald-300" : "text-amber-300"
@@ -122,13 +142,14 @@ function LiveAgentGraph() {
     id: agent.agentId,
     name: agent.name,
     kind: agent.kind,
+    online: isOnline(agent.lastSeen),
   }));
 
   return (
     <GraphCanvas
       nodes={nodes}
       links={linksBetween(agents, messages)}
-      caption="Live agents. Edges are negotiation messages. Demo agents are labeled SIMULATED."
+      caption="Live agents. Edges are message types. A green dot means lastSeen within 30 seconds."
     />
   );
 }
@@ -144,6 +165,7 @@ export function AgentGraph({ live }: { live: boolean }) {
             id: agent.agentId,
             name: agent.name,
             kind: agent.kind,
+            online: false,
           }))}
           links={linksBetween(previewAgents, previewMessages)}
           caption="Simulated preview — Convex is not connected. Links are not a negotiation result."

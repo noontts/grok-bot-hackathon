@@ -10,11 +10,12 @@
   
   import type { ApiFromModules, FilterApi, FunctionReference } from "convex/server";
   import type * as agents from "../agents.js";
-import type * as brain from "../brain.js";
+import type * as broker from "../broker.js";
 import type * as http from "../http.js";
 import type * as messages from "../messages.js";
-import type * as seed from "../seed.js";
+import type * as reset from "../reset.js";
 import type * as tasks from "../tasks.js";
+import type * as webhooks from "../webhooks.js";
 
   /**
    * A utility for referencing Convex functions in your app's API.
@@ -26,11 +27,12 @@ import type * as tasks from "../tasks.js";
    */
   declare const fullApi: ApiFromModules<{
     "agents": typeof agents,
-"brain": typeof brain,
+"broker": typeof broker,
 "http": typeof http,
 "messages": typeof messages,
-"seed": typeof seed,
+"reset": typeof reset,
 "tasks": typeof tasks,
+"webhooks": typeof webhooks,
   }>;
   export declare const api: FilterApi<typeof fullApi, FunctionReference<any, "public">>;
   export declare const internal: FilterApi<typeof fullApi, FunctionReference<any, "internal">>;

@@ -1,46 +1,72 @@
 // OWNER: Noon — Convex network layer (tasks).
-// TODO: Noon — enforce the status lifecycle once the protocol is frozen.
-// Grok may skip steps (open → agreed). Do not reject those transitions here.
+// Creates tasks and records status. Replies come from external agents.
 
+import type { Id } from "./_generated/dataModel";
 import { matchesAgentFilter } from "./agents";
-import { enqueueMessage } from "./messages";
-import { taskStatus } from "./schema";
-import { mutation, query } from "./_generated/server";
+import { insertMessage } from "./messages";
+import { internalMutation, internalQuery, mutation, query } from "./_generated/server";
 import { v } from "convex/values";
 
 function uniqueIds(ids: string[]): string[] {
   const seen = new Set<string>();
   const result: string[] = [];
   for (const id of ids) {
-    if (seen.has(id)) continue;
+    if (!id || seen.has(id)) continue;
     seen.add(id);
     result.push(id);
   }
   return result;
 }
 
-export const create = mutation({
-  args: {
-    title: v.string(),
-    request: v.string(),
-    initiatorId: v.string(),
-    participantIds: v.array(v.string()),
-  },
-  handler: async (ctx, args) => {
-    return await ctx.db.insert("tasks", {
-      title: args.title,
-      request: args.request,
-      initiatorId: args.initiatorId,
-      participantIds: uniqueIds(args.participantIds),
-      status: "open",
-    });
-  },
-});
-
 export const get = query({
   args: { taskId: v.id("tasks") },
   handler: async (ctx, args) => {
     return await ctx.db.get(args.taskId);
+  },
+});
+
+export const load = internalQuery({
+  args: { taskId: v.string() },
+  handler: async (ctx, args) => {
+    let task = null;
+    try {
+      task = await ctx.db.get(args.taskId as Id<"tasks">);
+    } catch {
+      return null;
+    }
+    if (!task) return null;
+
+    const thread = await ctx.db
+      .query("messages")
+      .withIndex("by_taskId", (q) => q.eq("taskId", task._id))
+      .collect();
+    thread.sort((left, right) => left._creationTime - right._creationTime);
+
+    return {
+      task: {
+        taskId: task._id,
+        title: task.title,
+        request: task.request,
+        initiatorId: task.initiatorId,
+        participantIds: task.participantIds,
+        status: task.status,
+        agreement: task.agreement ?? null,
+        createdAt: task.createdAt ?? task._creationTime,
+      },
+      thread: thread.map((message) => ({
+        messageId: message._id,
+        taskId: message.taskId,
+        from: message.from,
+        to: message.to,
+        type: message.type,
+        body: message.body,
+        summary: message.summary ?? null,
+        flag: message.flag ?? null,
+        delivered: message.delivered ?? false,
+        read: message.read ?? false,
+        createdAt: message._creationTime,
+      })),
+    };
   },
 });
 
@@ -51,31 +77,43 @@ export const list = query({
   },
 });
 
-export const updateStatus = mutation({
+export const createFor = internalMutation({
   args: {
-    taskId: v.id("tasks"),
-    status: taskStatus,
-    agreement: v.optional(v.any()),
+    title: v.string(),
+    request: v.string(),
+    initiatorId: v.string(),
+    participantIds: v.array(v.string()),
   },
   handler: async (ctx, args) => {
-    const task = await ctx.db.get(args.taskId);
-    if (!task) {
-      throw new Error(`Task not found: ${args.taskId}`);
+    const participantIds = uniqueIds([args.initiatorId, ...args.participantIds]);
+    for (const agentId of participantIds) {
+      const agent = await ctx.db
+        .query("agents")
+        .withIndex("by_agentId", (q) => q.eq("agentId", agentId))
+        .unique();
+      if (!agent) {
+        return {
+          ok: false as const,
+          error: `Unknown agent: ${agentId}`,
+          httpStatus: 400,
+        };
+      }
     }
-    if (args.agreement !== undefined) {
-      await ctx.db.patch(args.taskId, {
-        status: args.status,
-        agreement: args.agreement,
-      });
-    } else {
-      await ctx.db.patch(args.taskId, { status: args.status });
-    }
-    return await ctx.db.get(args.taskId);
+
+    const taskId = await ctx.db.insert("tasks", {
+      title: args.title,
+      request: args.request,
+      initiatorId: args.initiatorId,
+      participantIds,
+      status: "open",
+      createdAt: Date.now(),
+    });
+    return { ok: true as const, taskId, participantIds };
   },
 });
 
-// Shared by POST /tasks and the dashboard. One transaction:
-// create (open) → find business agents → set participantIds → send discover.
+// Dashboard demo helper. Opens a task and inserts discover messages.
+// It does not generate a reply; external agents pick the messages up from /inbox.
 export const open = mutation({
   args: {
     initiatorId: v.string(),
@@ -92,14 +130,6 @@ export const open = mutation({
       throw new Error("initiatorId, title, and request are required");
     }
 
-    const taskId = await ctx.db.insert("tasks", {
-      title,
-      request,
-      initiatorId,
-      participantIds: [initiatorId],
-      status: "open",
-    });
-
     const agents = await ctx.db.query("agents").collect();
     const businesses = agents.filter(
       (agent) =>
@@ -110,10 +140,18 @@ export const open = mutation({
       initiatorId,
       ...businesses.map((agent) => agent.agentId),
     ]);
-    await ctx.db.patch(taskId, { participantIds });
+
+    const taskId = await ctx.db.insert("tasks", {
+      title,
+      request,
+      initiatorId,
+      participantIds,
+      status: "open",
+      createdAt: Date.now(),
+    });
 
     for (const business of businesses) {
-      await enqueueMessage(ctx, {
+      const inserted = await insertMessage(ctx, {
         taskId,
         from: initiatorId,
         to: business.agentId,
@@ -121,12 +159,10 @@ export const open = mutation({
         body: request,
         summary: title,
       });
+      if (!inserted.ok) {
+        throw new Error(inserted.error);
+      }
     }
-
-    console.log(
-      `tasks.open ${taskId} matched ${businesses.length} business agent(s)` +
-        (capability ? ` for capability "${capability}"` : " (any capability)"),
-    );
 
     return { taskId, participantIds, matched: businesses.length };
   },
