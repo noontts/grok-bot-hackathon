@@ -45,9 +45,12 @@ export const push = internalAction({
     const raw = JSON.stringify(delivery.payload);
     const headers: Record<string, string> = {
       "Content-Type": "application/json",
+      "X-AgentLink-Event": "message",
     };
     if (delivery.secret) {
-      headers["X-AgentLink-Signature"] = await hmacSha256Hex(delivery.secret, raw);
+      const hex = await hmacSha256Hex(delivery.secret, raw);
+      headers["X-AgentLink-Signature"] = hex;
+      headers["X-Hub-Signature-256"] = `sha256=${hex}`;
     }
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), WEBHOOK_TIMEOUT_MS);

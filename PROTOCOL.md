@@ -232,7 +232,7 @@ Tools: `register_agent`, `discover_agents`, `create_task`, `send_message`, `chec
 }
 ```
 
-The request times out after 5 seconds. Failures are logged and do not change the task. If `webhookSecret` is set, the header `X-AgentLink-Signature` is the lowercase hex HMAC-SHA256 of the raw JSON body. Agents with no webhook poll `check_inbox`.
+The request times out after 5 seconds. Failures are logged and do not change the task. Every post sends `Content-Type: application/json` and `X-AgentLink-Event: message`. If `webhookSecret` is set, both `X-AgentLink-Signature` (lowercase hex) and `X-Hub-Signature-256` (`sha256=<hex>`) are the HMAC-SHA256 of that exact raw body. Agents with no webhook poll `check_inbox`.
 
 Agents stored with `external: true` do not call Grok. A message from an external agent to an in-house agent still schedules `brain.handleMessage`.
 
