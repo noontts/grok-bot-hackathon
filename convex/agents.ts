@@ -1,5 +1,5 @@
 // OWNER: Noon — Convex network layer (agents).
-// Registration and directory. Tokens stay on the server.
+// Registration and directory. Tokens and webhook secrets stay on the server.
 
 import type { Doc } from "./_generated/dataModel";
 import type { QueryCtx } from "./_generated/server";
@@ -173,6 +173,7 @@ export const register = internalMutation({
     persona: v.optional(v.string()),
     data: v.optional(v.any()),
     webhookUrl: v.optional(v.string()),
+    webhookSecret: v.optional(v.string()),
     public: v.optional(v.boolean()),
     via: v.optional(agentVia),
   },
@@ -182,11 +183,15 @@ export const register = internalMutation({
       throw new Error("agentId is reserved");
     }
     const agentId = requestedId || newAgentId();
-    const token = newToken();
     const existing = await ctx.db
       .query("agents")
       .withIndex("by_agentId", (q) => q.eq("agentId", agentId))
       .unique();
+
+    // A new row gets a token. Re-register keeps the token already stored.
+    // POST /agents/register only reaches this path for an existing id after
+    // the bearer token matches that row.
+    const token = existing?.token || newToken();
 
     const isPublic =
       args.public !== undefined
@@ -211,12 +216,14 @@ export const register = internalMutation({
       await ctx.db.patch(existing._id, {
         ...fields,
         ...(args.webhookUrl !== undefined ? { webhookUrl: args.webhookUrl } : {}),
+        ...(args.webhookSecret !== undefined ? { webhookSecret: args.webhookSecret } : {}),
       });
     } else {
       await ctx.db.insert("agents", {
         agentId,
         ...fields,
         ...(args.webhookUrl ? { webhookUrl: args.webhookUrl } : {}),
+        ...(args.webhookSecret ? { webhookSecret: args.webhookSecret } : {}),
       });
     }
 

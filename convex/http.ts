@@ -245,6 +245,31 @@ http.route({
       webhookUrl = trimmed;
     }
 
+    let webhookSecret: string | undefined;
+    if (body.webhookSecret !== undefined) {
+      if (typeof body.webhookSecret !== "string" || body.webhookSecret.trim() === "") {
+        return reject(ctx, request, 400, "webhookSecret must be a non-empty string");
+      }
+      webhookSecret = body.webhookSecret;
+    }
+
+    // agentIds are public and this route is otherwise unauthenticated.
+    // Returning or rotating the token for an existing id would let anyone
+    // who knows the id take over that agent's webhook.
+    if (agentId) {
+      const existing = await ctx.runQuery(internal.agents.getInternal, { agentId });
+      if (existing) {
+        const token = bearer(request);
+        if (!token) {
+          return reject(ctx, request, 401, "Missing bearer token", { agentId });
+        }
+        const authed = await ctx.runQuery(internal.agents.getByToken, { token });
+        if (!authed || authed.agentId !== agentId) {
+          return reject(ctx, request, 401, "Invalid token", { agentId });
+        }
+      }
+    }
+
     const registered = await ctx.runMutation(internal.agents.register, {
       ...(agentId ? { agentId } : {}),
       name: name.value,
@@ -254,6 +279,7 @@ http.route({
       ...(persona !== undefined ? { persona } : {}),
       ...(body.data !== undefined ? { data: body.data } : {}),
       ...(webhookUrl !== undefined ? { webhookUrl } : {}),
+      ...(webhookSecret !== undefined ? { webhookSecret } : {}),
       ...(isPublic !== undefined ? { public: isPublic } : {}),
       via: registeredVia(request),
     });

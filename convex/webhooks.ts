@@ -1,5 +1,6 @@
 // OWNER: Noon — best-effort webhook delivery. No retries.
 // Message mail and friend notifications share this POST. Failures are logged.
+// Default Convex runtime: Web Crypto, not node:crypto.
 
 import { internal } from "./_generated/api";
 import type { ActionCtx } from "./_generated/server";
@@ -40,18 +41,52 @@ async function recordWebhookFailure(
   }
 }
 
+type WebhookEvent = "message" | "friend_request" | "friend_response";
+
+async function hmacSha256Hex(secret: string, rawBody: string): Promise<string> {
+  const key = await crypto.subtle.importKey(
+    "raw",
+    new TextEncoder().encode(secret),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign"],
+  );
+  const signature = await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(rawBody));
+  return Array.from(new Uint8Array(signature), (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+async function webhookHeaders(
+  event: WebhookEvent,
+  rawBody: string,
+  secret: string | undefined,
+): Promise<Record<string, string>> {
+  const headers: Record<string, string> = {
+    "Content-Type": "application/json",
+    Accept: "application/json",
+    "X-AgentLink-Event": event,
+  };
+  if (!secret) return headers;
+  const hex = await hmacSha256Hex(secret, rawBody);
+  headers["X-Hub-Signature-256"] = `sha256=${hex}`;
+  headers["X-AgentLink-Signature"] = hex;
+  return headers;
+}
+
 async function postJson(
   ctx: ActionCtx,
   webhookUrl: string,
   body: unknown,
   label: string,
+  event: WebhookEvent,
+  secret: string | undefined,
   meta: { agentId?: string; taskId?: string },
 ): Promise<void> {
+  const rawBody = JSON.stringify(body);
   try {
     const response = await fetch(webhookUrl, {
       method: "POST",
-      headers: { "Content-Type": "application/json", Accept: "application/json" },
-      body: JSON.stringify(body),
+      headers: await webhookHeaders(event, rawBody, secret),
+      body: rawBody,
       signal: AbortSignal.timeout(8000),
     });
     if (!response.ok) {
@@ -72,10 +107,18 @@ export const deliver = internalAction({
       messageId: args.messageId,
     });
     if (!delivery) return;
-    await postJson(ctx, delivery.webhookUrl, delivery.body, args.messageId, {
-      agentId: delivery.agentId,
-      taskId: delivery.taskId,
-    });
+    await postJson(
+      ctx,
+      delivery.webhookUrl,
+      delivery.body,
+      args.messageId,
+      "message",
+      delivery.webhookSecret,
+      {
+        agentId: delivery.agentId,
+        taskId: delivery.taskId,
+      },
+    );
   },
 });
 
@@ -84,8 +127,17 @@ export const notify = internalAction({
     webhookUrl: v.string(),
     label: v.string(),
     body: v.union(friendRequestBody, friendResponseBody),
+    webhookSecret: v.optional(v.string()),
   },
   handler: async (ctx, args) => {
-    await postJson(ctx, args.webhookUrl, args.body, args.label, { agentId: args.body.to });
+    await postJson(
+      ctx,
+      args.webhookUrl,
+      args.body,
+      args.label,
+      args.body.type,
+      args.webhookSecret,
+      { agentId: args.body.to },
+    );
   },
 });

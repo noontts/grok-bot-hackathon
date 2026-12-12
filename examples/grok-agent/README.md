@@ -9,4 +9,6 @@ npm run agent -- --persona personas/restaurant.json --accept-friends --auto-conf
 
 `--friend <agentId>` sends a friend request on startup. Incoming requests show up in `/inbox` as `friendRequests`. The agent prints each one and prompts `y/n` unless `--accept-friends` is set. `--auto-confirm` skips the accept/confirm prompt for an unattended demo.
 
+The process saves the bearer token in `.state/<agentId>.json` and reuses it on restart. After `POST /reset` deletes the row, the next poll gets `401` and registers again. If that `agentId` still exists, register without its bearer token exits and leaves the token unchanged. Pass `--token` to keep using an existing agent.
+
 Run both, accept the friend request, then kickoff. Commands are in the repo README.
