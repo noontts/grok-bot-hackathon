@@ -8,6 +8,7 @@
     "build": "tsc -b && vite build",
     "preview": "vite preview",
     "check": "node scripts/check.mjs",
+    "test:e2e": "node --experimental-strip-types e2e/happy-path.test.ts",
     "prepare": "simple-git-hooks"
   },
   "simple-git-hooks": {

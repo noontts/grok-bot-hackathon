@@ -124,6 +124,37 @@ Turn it off without removing the key:
 npx convex env set BROKER_ENABLED false
 ```
 
+## E2E test
+
+One happy-path script. It registers two **TEST** agents (a personal agent and a restaurant), opens a task, then sends `discover`, `query`, `propose`, `accept` (with an agreement), and `confirm` over `POST /messages`. No Grok. Agent ids are unique per run. `POST /reset` runs only when `RESET_SECRET` is set.
+
+This Convex CLI has no `npx convex dev --local`. Anonymous mode starts a local backend without a login. Leave it running (the `--once` deploy exits and stops the backend). The HTTP port is the local `.convex.site` equivalent, usually `http://127.0.0.1:3211` (`VITE_CONVEX_SITE_URL` in `.env.local`).
+
+```bash
+npm i
+CONVEX_AGENT_MODE=anonymous npx convex dev
+```
+
+In another terminal, after the log shows the local deployment. Node 22 or newer:
+
+```bash
+npm run test:e2e
+```
+
+`npm run test:e2e` uses `AGENTLINK_URL` if set, otherwise `VITE_CONVEX_SITE_URL`, otherwise that variable in `.env.local`, otherwise `http://127.0.0.1:3211`.
+
+Point it at the shared deployment:
+
+```bash
+AGENTLINK_URL=https://coordinated-chicken-489.convex.site npm run test:e2e
+```
+
+Wipe that deployment first only when you mean to delete every agent, task, and message:
+
+```bash
+AGENTLINK_URL=https://coordinated-chicken-489.convex.site RESET_SECRET=demo-reset npm run test:e2e
+```
+
 ## Checks
 
 `npm i` installs git hooks. They run `npm run check` before commit and before push (Convex, the app, and `mcp` / `examples/grok-agent` when those packages are installed). The same check runs on GitHub for pushes and pull requests to `main`. Bypass a hook in an emergency with `git commit --no-verify`.
