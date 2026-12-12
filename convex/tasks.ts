@@ -3,6 +3,7 @@
 
 import type { Id } from "./_generated/dataModel";
 import { matchesAgentFilter } from "./agents";
+import { contactBlock } from "./friends";
 import { insertMessage } from "./messages";
 import { internalMutation, internalQuery, mutation, query } from "./_generated/server";
 import { v } from "convex/values";
@@ -51,6 +52,7 @@ export const load = internalQuery({
         participantIds: task.participantIds,
         status: task.status,
         agreement: task.agreement ?? null,
+        confirmations: task.confirmations ?? [],
         createdAt: task.createdAt ?? task._creationTime,
       },
       thread: thread.map((message) => ({
@@ -98,6 +100,12 @@ export const createFor = internalMutation({
           httpStatus: 400,
         };
       }
+    }
+
+    for (const agentId of participantIds) {
+      if (agentId === args.initiatorId) continue;
+      const gate = await contactBlock(ctx, args.initiatorId, agentId);
+      if (!gate.ok) return gate;
     }
 
     const taskId = await ctx.db.insert("tasks", {

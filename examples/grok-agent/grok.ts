@@ -86,7 +86,8 @@ export async function askGrok(input: {
     '{"type":"discover|query|propose|counter|accept|reject|inform|confirm","body":"...","summary":"...","agreement":{}}',
     "summary is one short line. Include agreement only when type is accept or confirm.",
     "Suggested agreement keys: venue, date, time, partySize, priceThb, notes.",
-    "Accept only an offer that fits this data. Confirm only after the other party has accepted terms you can keep.",
+    "Accept only an offer that fits this data. Confirm only after terms you can keep have been accepted.",
+    "Your confirm counts only for you. The task stays agreed until every participant has confirmed.",
     "If nothing fits, counter with a concrete alternative from the data, or reject.",
   ].join("\n");
 
@@ -96,6 +97,11 @@ export async function askGrok(input: {
     `Status: ${input.task.task.status}`,
     `Participants: ${input.task.task.participantIds.join(", ")}`,
     `Agreement: ${input.task.task.agreement ? JSON.stringify(input.task.task.agreement) : "none"}`,
+    `Already confirmed: ${
+      input.task.task.confirmations.length > 0
+        ? input.task.task.confirmations.map((item) => item.agentId).join(", ")
+        : "nobody"
+    }`,
     "",
     "Thread, oldest first:",
     transcript || "(empty)",

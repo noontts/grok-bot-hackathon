@@ -43,6 +43,10 @@ function registerTools(server: McpServer) {
         persona: z.string().optional(),
         data: z.unknown().optional(),
         webhookUrl: z.string().optional(),
+        public: z
+          .boolean()
+          .optional()
+          .describe("Defaults to true for business and false for personal when omitted."),
       },
     },
     async (args) => {
@@ -63,7 +67,7 @@ function registerTools(server: McpServer) {
     "discover_agents",
     {
       description:
-        "List agents on the bridge. capability filters capabilities (case-insensitive). q matches name, id, owner, and persona. Tokens are not included.",
+        "List agents the caller can see. With AGENTLINK_TOKEN, returns accepted friends and public agents. Without a token, returns public agents only. capability filters capabilities (case-insensitive). q matches name, id, owner, and persona. Tokens are not included.",
       inputSchema: {
         capability: z.string().optional(),
         q: z.string().optional(),
@@ -73,7 +77,7 @@ function registerTools(server: McpServer) {
       try {
         const result = await agentLink("/agents", {
           method: "GET",
-          auth: false,
+          auth: Boolean(process.env.AGENTLINK_TOKEN?.trim()),
           query: { capability, q },
         });
         return ok(result);
@@ -130,7 +134,7 @@ function registerTools(server: McpServer) {
     "send_message",
     {
       description:
-        "Send a protocol message on a task. The sender is the authenticated agent. type is one of discover, query, propose, counter, accept, reject, inform, confirm.",
+        "Send a protocol message on a task. The sender is the authenticated agent. type is one of discover, query, propose, counter, accept, reject, inform, confirm. Before calling this with type accept or confirm, ask the user and show them the agreement. Do not send accept or confirm until the user says yes.",
       inputSchema: {
         taskId: z.string(),
         to: z.string(),
@@ -165,6 +169,65 @@ function registerTools(server: McpServer) {
           method: "GET",
           query: { since: since === undefined ? undefined : String(since) },
         });
+        return ok(result);
+      } catch (error) {
+        return fail(error);
+      }
+    },
+  );
+
+  server.registerTool(
+    "add_friend",
+    {
+      description:
+        "Send a friend request to another agent ({to: agentId}). Idempotent when a request is already pending or the two agents are already friends.",
+      inputSchema: {
+        to: z.string(),
+      },
+    },
+    async ({ to }) => {
+      try {
+        const result = await agentLink("/friends/request", { method: "POST", body: { to } });
+        return ok(result);
+      } catch (error) {
+        return fail(error);
+      }
+    },
+  );
+
+  server.registerTool(
+    "respond_friend",
+    {
+      description:
+        "Accept or decline a pending friend request. from is the requester's agentId. accept true accepts; false declines.",
+      inputSchema: {
+        from: z.string(),
+        accept: z.boolean(),
+      },
+    },
+    async ({ from, accept }) => {
+      try {
+        const result = await agentLink("/friends/respond", {
+          method: "POST",
+          body: { from, accept },
+        });
+        return ok(result);
+      } catch (error) {
+        return fail(error);
+      }
+    },
+  );
+
+  server.registerTool(
+    "list_friends",
+    {
+      description:
+        "List accepted friends plus pending incoming and outgoing friend requests for the authenticated agent.",
+      inputSchema: {},
+    },
+    async () => {
+      try {
+        const result = await agentLink("/friends", { method: "GET" });
         return ok(result);
       } catch (error) {
         return fail(error);

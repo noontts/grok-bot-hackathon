@@ -1,4 +1,4 @@
-// Happy-path only. Two scripted TEST agents, no Grok, unique ids per run.
+// Happy-path only. Two personal TEST agents plus a public restaurant. No Grok.
 // Node 22+: npm run test:e2e
 
 import { readFileSync } from "node:fs";
@@ -148,6 +148,7 @@ async function register(input: {
 type TaskView = {
   status: string;
   agreement: unknown;
+  confirmations: Array<{ agentId: string; at: number }>;
   thread: Array<{ type: string; from: string; to: string; body: string }>;
 };
 
@@ -164,9 +165,19 @@ async function loadTask(taskId: string): Promise<TaskView> {
       body: asString(message.body, `thread[${index}].body`),
     };
   });
+  if (!Array.isArray(task.confirmations)) {
+    fail(`task.confirmations was not an array: ${JSON.stringify(task.confirmations)}`);
+  }
+  const confirmations = task.confirmations.map((item, index) => {
+    const row = asRecord(item, `confirmations[${index}]`);
+    const at = row.at;
+    if (typeof at !== "number") fail(`confirmations[${index}].at was not a number`);
+    return { agentId: asString(row.agentId, `confirmations[${index}].agentId`), at };
+  });
   return {
     status: asString(task.status, "task.status"),
     agreement: task.agreement ?? null,
+    confirmations,
     thread,
   };
 }
@@ -262,23 +273,41 @@ async function step(name: string, fn: () => Promise<void>): Promise<void> {
 }
 
 const suffix = `${Date.now().toString(36)}-${crypto.randomUUID().slice(0, 8)}`;
-const personalId = `test-personal-${suffix}`;
+const personalId = `test-personal-a-${suffix}`;
+const friendId = `test-personal-b-${suffix}`;
 const restaurantId = `test-restaurant-${suffix}`;
 
 const discoverBody = "TEST: table for 2 on 2026-12-12 around 19:00. Thai food. Budget 800 THB.";
 const queryBody = "TEST: do you have a table for 2 tonight at 19:00, and what is the price?";
 const proposeBody = "TEST: one table at 19:00 on 2026-12-12 for 2. 320 THB per person.";
 const acceptBody = "TEST: accepted. Table for 2 at 19:00, 640 THB.";
-const confirmBody = "TEST: booking confirmed.";
+const confirmBody = "TEST: personal confirms the booking.";
+const restaurantConfirmBody = "TEST: restaurant confirms the booking.";
+
+function confirmerIds(task: TaskView): string[] {
+  return task.confirmations.map((item) => item.agentId);
+}
+
+function agentIds(body: unknown): Map<string, Json> {
+  if (!Array.isArray(body)) fail(`agent list was not an array: ${JSON.stringify(body)}`);
+  const ids = new Map<string, Json>();
+  for (const item of body) {
+    const agent = asRecord(item, "agent");
+    ids.set(asString(agent.agentId, "agent.agentId"), agent);
+  }
+  return ids;
+}
 
 async function main(): Promise<void> {
   console.log("AgentLink happy path");
   console.log(`URL: ${baseUrl}`);
-  console.log(`TEST personal:   ${personalId}`);
+  console.log(`TEST personal A: ${personalId}`);
+  console.log(`TEST personal B: ${friendId}`);
   console.log(`TEST restaurant: ${restaurantId}`);
   console.log("");
 
   let personal: Agent | undefined;
+  let friend: Agent | undefined;
   let restaurant: Agent | undefined;
   let taskId = "";
 
@@ -294,12 +323,21 @@ async function main(): Promise<void> {
     expect(body.ok === true, `reset did not return ok: ${JSON.stringify(body)}`);
   });
 
-  await step("register TEST personal agent", async () => {
+  await step("register TEST personal A", async () => {
     personal = await register({
       agentId: personalId,
-      name: "TEST personal",
+      name: "TEST personal A",
       kind: "personal",
       capabilities: ["calendar", "dining"],
+    });
+  });
+
+  await step("register TEST personal B", async () => {
+    friend = await register({
+      agentId: friendId,
+      name: "TEST personal B",
+      kind: "personal",
+      capabilities: ["calendar"],
     });
   });
 
@@ -312,22 +350,159 @@ async function main(): Promise<void> {
     });
   });
 
-  await step("GET /agents shows both", async () => {
-    const body = await request("/agents", { method: "GET" });
-    if (!Array.isArray(body)) fail(`GET /agents was not an array: ${JSON.stringify(body)}`);
-    const ids = new Map<string, Json>();
-    for (const item of body) {
-      const agent = asRecord(item, "agent");
-      ids.set(asString(agent.agentId, "agent.agentId"), agent);
-    }
-    const personalRow = ids.get(personalId);
+  await step("unauthenticated GET /agents is public only", async () => {
+    const ids = agentIds(await request("/agents", { method: "GET" }));
+    expect(!ids.has(personalId), "public directory included personal A");
+    expect(!ids.has(friendId), "public directory included personal B");
     const restaurantRow = ids.get(restaurantId);
-    expect(personalRow, `directory missing ${personalId}`);
-    expect(restaurantRow, `directory missing ${restaurantId}`);
-    expect(personalRow.kind === "personal", `personal kind is ${String(personalRow.kind)}`);
+    expect(restaurantRow, `public directory missing ${restaurantId}`);
+    expect(restaurantRow.public === true, `restaurant public is ${String(restaurantRow.public)}`);
     expect(restaurantRow.kind === "business", `restaurant kind is ${String(restaurantRow.kind)}`);
-    expect(personalRow.name === "TEST personal", `personal name is ${String(personalRow.name)}`);
-    expect(restaurantRow.name === "TEST restaurant", `restaurant name is ${String(restaurantRow.name)}`);
+  });
+
+  await step("A -> B task is 403 before friendship", async () => {
+    expect(personal, "personal A was not registered");
+    const body = asRecord(
+      await request("/tasks", {
+        method: "POST",
+        token: personal.token,
+        expectStatus: 403,
+        body: {
+          title: "TEST blocked",
+          request: "TEST: personal agents are not friends yet",
+          participantIds: [friendId],
+        },
+      }),
+      "forbidden task",
+    );
+    const error = asString(body.error, "forbidden.error");
+    expect(error.includes("not an accepted friend"), `403 error was: ${error}`);
+  });
+
+  await step("A requests B, B accepts", async () => {
+    expect(personal && friend, "both personal agents were not registered");
+    const requested = asRecord(
+      await request("/friends/request", {
+        method: "POST",
+        token: personal.token,
+        body: { to: friendId },
+      }),
+      "friend request",
+    );
+    expect(requested.status === "pending", `request status is ${String(requested.status)}`);
+    expect(requested.fromAgentId === personalId, "request from is not A");
+    expect(requested.toAgentId === friendId, "request to is not B");
+
+    const again = asRecord(
+      await request("/friends/request", {
+        method: "POST",
+        token: personal.token,
+        body: { to: friendId },
+      }),
+      "duplicate friend request",
+    );
+    expect(again.status === "pending", `duplicate request status is ${String(again.status)}`);
+
+    const before = asRecord(await request("/friends", { method: "GET", token: friend.token }), "B friends");
+    if (!Array.isArray(before.incoming)) fail("incoming was not an array");
+    const incoming = before.incoming.map((item) => asRecord(item, "incoming"));
+    expect(
+      incoming.some((row) => row.fromAgentId === personalId && row.status === "pending"),
+      `B incoming missing A: ${JSON.stringify(before.incoming)}`,
+    );
+
+    const stillBlocked = asRecord(
+      await request("/tasks", {
+        method: "POST",
+        token: personal.token,
+        expectStatus: 403,
+        body: {
+          title: "TEST still blocked",
+          request: "TEST: pending is not accepted",
+          participantIds: [friendId],
+        },
+      }),
+      "pending forbidden",
+    );
+    expect(
+      asString(stillBlocked.error, "pending.error").includes("not an accepted friend"),
+      `pending 403 was: ${JSON.stringify(stillBlocked)}`,
+    );
+
+    const accepted = asRecord(
+      await request("/friends/respond", {
+        method: "POST",
+        token: friend.token,
+        body: { from: personalId, accept: true },
+      }),
+      "friend accept",
+    );
+    expect(accepted.status === "accepted", `respond status is ${String(accepted.status)}`);
+
+    const listed = asRecord(await request("/friends", { method: "GET", token: personal.token }), "A friends");
+    if (!Array.isArray(listed.accepted)) fail("accepted was not an array");
+    const rows = listed.accepted.map((item) => asRecord(item, "accepted"));
+    expect(
+      rows.some((row) => row.fromAgentId === personalId && row.toAgentId === friendId && row.status === "accepted"),
+      `A accepted friends missing B: ${JSON.stringify(listed.accepted)}`,
+    );
+  });
+
+  await step("A -> B task works after friendship", async () => {
+    expect(personal, "personal A was not registered");
+    const created = asRecord(
+      await request("/tasks", {
+        method: "POST",
+        token: personal.token,
+        body: {
+          title: "TEST friends",
+          request: "TEST: hello between friends",
+          participantIds: [friendId],
+        },
+      }),
+      "friend task",
+    );
+    const friendTaskId = asString(created.taskId, "friend taskId");
+    const status = await send(personal.token, {
+      taskId: friendTaskId,
+      to: friendId,
+      type: "discover",
+      body: "TEST: hello between friends",
+      summary: "TEST friend discover",
+    });
+    expect(status === "open", `friend discover status is ${status}, expected open`);
+    expect(friend, "personal B was not registered");
+    const messages = await inbox(friend.token);
+    expectInboxHas(
+      messages,
+      { type: "discover", from: personalId, body: "TEST: hello between friends", taskId: friendTaskId },
+      "personal B",
+    );
+  });
+
+  await step("authenticated directory is friends plus public agents", async () => {
+    expect(personal, "personal A was not registered");
+    const ids = agentIds(await request("/agents", { method: "GET", token: personal.token }));
+    const friendRow = ids.get(friendId);
+    const restaurantRow = ids.get(restaurantId);
+    expect(friendRow, `authenticated directory missing friend ${friendId}`);
+    expect(restaurantRow, `authenticated directory missing ${restaurantId}`);
+    expect(friendRow.public === false, `personal B public is ${String(friendRow.public)}`);
+    expect(restaurantRow.public === true, `restaurant public is ${String(restaurantRow.public)}`);
+    expect(!ids.has(personalId), "authenticated directory included the caller");
+    const ranked = await request("/discover", {
+      method: "POST",
+      token: personal.token,
+      body: { request: "Thai restaurant table for two tonight" },
+    });
+    if (!Array.isArray(ranked)) fail(`discover was not an array: ${JSON.stringify(ranked)}`);
+    const rankedIds = ranked.map((item) => asString(asRecord(item, "ranked").agentId, "ranked.agentId"));
+    expect(rankedIds.includes(restaurantId), `discover missing restaurant: ${rankedIds.join(", ")}`);
+    expect(!rankedIds.includes(personalId), `discover included the caller: ${rankedIds.join(", ")}`);
+    for (const id of rankedIds) {
+      const row = ids.get(id);
+      expect(row, `discover returned ${id}, who is not in the authenticated directory`);
+    }
   });
 
   await step("personal POST /tasks (open)", async () => {
@@ -439,17 +614,57 @@ async function main(): Promise<void> {
     expectInboxHas(messages, { type: "accept", from: personalId, body: acceptBody, taskId }, "restaurant");
   });
 
+  await step("A confirm stays agreed", async () => {
+    expect(personal, "personal A was not registered");
+    const status = await send(personal.token, {
+      taskId,
+      to: restaurantId,
+      type: "confirm",
+      body: confirmBody,
+      summary: "TEST personal confirm",
+    });
+    expect(status === "agreed", `first confirm status is ${status}, expected agreed`);
+    const task = await loadTask(taskId);
+    expect(task.status === "agreed", `task status is ${task.status}, expected agreed`);
+    expect(
+      confirmerIds(task).join(",") === personalId,
+      `confirmations are ${confirmerIds(task).join(",")}, expected ${personalId}`,
+    );
+  });
+
+  await step("duplicate confirm from A is idempotent", async () => {
+    expect(personal, "personal A was not registered");
+    const status = await send(personal.token, {
+      taskId,
+      to: restaurantId,
+      type: "confirm",
+      body: confirmBody,
+      summary: "TEST personal confirm again",
+    });
+    expect(status === "agreed", `duplicate confirm status is ${status}, expected agreed`);
+    const task = await loadTask(taskId);
+    expect(
+      confirmerIds(task).join(",") === personalId,
+      `duplicate stored extra confirmations: ${confirmerIds(task).join(",")}`,
+    );
+  });
+
   await step("restaurant confirm (confirmed)", async () => {
     expect(restaurant, "restaurant agent was not registered");
     const status = await send(restaurant.token, {
       taskId,
       to: personalId,
       type: "confirm",
-      body: confirmBody,
-      summary: "TEST confirm booking",
+      body: restaurantConfirmBody,
+      summary: "TEST restaurant confirm",
     });
-    expect(status === "confirmed", `confirm response status is ${status}, expected confirmed`);
-    await expectStatus(taskId, "confirmed");
+    expect(status === "confirmed", `restaurant confirm status is ${status}, expected confirmed`);
+    const task = await loadTask(taskId);
+    expect(task.status === "confirmed", `task status is ${task.status}, expected confirmed`);
+    expect(
+      confirmerIds(task).join(",") === `${personalId},${restaurantId}`,
+      `confirmations are ${confirmerIds(task).join(",")}`,
+    );
   });
 
   await step("personal inbox has confirm", async () => {
@@ -457,7 +672,7 @@ async function main(): Promise<void> {
     const messages = await inbox(personal.token);
     expectInboxHas(
       messages,
-      { type: "confirm", from: restaurantId, body: confirmBody, taskId },
+      { type: "confirm", from: restaurantId, body: restaurantConfirmBody, taskId },
       "personal",
     );
   });
@@ -466,12 +681,18 @@ async function main(): Promise<void> {
     const task = await loadTask(taskId);
     expect(task.status === "confirmed", `task status is ${task.status}, expected confirmed`);
     expect(sameAgreement(task.agreement), `agreement is ${JSON.stringify(task.agreement)}`);
+    expect(
+      confirmerIds(task).join(",") === `${personalId},${restaurantId}`,
+      `confirmations are ${JSON.stringify(task.confirmations)}`,
+    );
     const expected = [
       { type: "discover", from: personalId, to: restaurantId, body: discoverBody },
       { type: "query", from: personalId, to: restaurantId, body: queryBody },
       { type: "propose", from: restaurantId, to: personalId, body: proposeBody },
       { type: "accept", from: personalId, to: restaurantId, body: acceptBody },
-      { type: "confirm", from: restaurantId, to: personalId, body: confirmBody },
+      { type: "confirm", from: personalId, to: restaurantId, body: confirmBody },
+      { type: "confirm", from: personalId, to: restaurantId, body: confirmBody },
+      { type: "confirm", from: restaurantId, to: personalId, body: restaurantConfirmBody },
     ];
     const actual = task.thread.map((message) => `${message.type} ${message.from} -> ${message.to}`);
     expect(

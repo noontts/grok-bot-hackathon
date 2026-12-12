@@ -6,11 +6,13 @@ import type { Id } from "./_generated/dataModel";
 import type { MutationCtx } from "./_generated/server";
 import { internalMutation, internalQuery, query } from "./_generated/server";
 import { v } from "convex/values";
+import { contactBlock } from "./friends";
 import {
   applyTransition,
   BROKER_ID,
   isClosed,
   MESSAGE_CAP,
+  participantsWhoMustConfirm,
   type MessageType,
   type TaskStatus,
 } from "./protocol";
@@ -65,6 +67,11 @@ export async function insertMessage(
     return { ok: false, error: "Recipient is not a participant", httpStatus: 400 };
   }
 
+  if (draft.from !== BROKER_ID) {
+    const gate = await contactBlock(ctx, draft.from, draft.to);
+    if (!gate.ok) return gate;
+  }
+
   const atCap = prior.length >= MESSAGE_CAP;
   const confirmingDeal = draft.type === "confirm" && task.status === "agreed";
   if (atCap && !confirmingDeal) {
@@ -84,13 +91,27 @@ export async function insertMessage(
     typeof draft.agreement === "object" &&
     !Array.isArray(draft.agreement);
 
+  const requiredConfirmers = participantsWhoMustConfirm(task.initiatorId, task.participantIds);
+  const existingConfirmations = task.confirmations ?? [];
   const transition = applyTransition({
     status: task.status,
     type: draft.type,
     from: draft.from,
     prior: prior.map((message) => ({ from: message.from, type: message.type })),
     agreementProvided,
+    requiredConfirmers,
+    alreadyConfirmed: existingConfirmations.map((item) => item.agentId),
   });
+
+  const duplicateConfirm = existingConfirmations.some((item) => item.agentId === draft.from);
+  const recordConfirm =
+    draft.type === "confirm" &&
+    task.status === "agreed" &&
+    requiredConfirmers.includes(draft.from) &&
+    !duplicateConfirm;
+  const confirmations = recordConfirm
+    ? [...existingConfirmations, { agentId: draft.from, at: Date.now() }]
+    : existingConfirmations;
 
   const messageId = await ctx.db.insert("messages", {
     taskId: draft.taskId,
@@ -102,10 +123,11 @@ export async function insertMessage(
     ...(draft.summary ? { summary: draft.summary } : {}),
   });
 
-  if (transition.status !== task.status || transition.storeAgreement) {
+  if (transition.status !== task.status || transition.storeAgreement || recordConfirm) {
     await ctx.db.patch(task._id, {
-      status: transition.status,
+      ...(transition.status !== task.status ? { status: transition.status } : {}),
       ...(transition.storeAgreement ? { agreement: draft.agreement } : {}),
+      ...(recordConfirm ? { confirmations } : {}),
     });
   }
 

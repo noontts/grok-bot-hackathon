@@ -38,6 +38,25 @@ export function isClosed(status: TaskStatus): boolean {
   return status === "confirmed" || status === "failed";
 }
 
+export function isPublicAgent(agent: { kind: string; public?: boolean }): boolean {
+  if (typeof agent.public === "boolean") return agent.public;
+  return agent.kind === "business";
+}
+
+export function participantsWhoMustConfirm(
+  initiatorId: string,
+  participantIds: readonly string[],
+): string[] {
+  const seen = new Set<string>();
+  const result: string[] = [];
+  for (const id of [initiatorId, ...participantIds]) {
+    if (!id || seen.has(id)) continue;
+    seen.add(id);
+    result.push(id);
+  }
+  return result;
+}
+
 export type ThreadMessage = {
   from: string;
   type: MessageType;
@@ -65,6 +84,11 @@ export function applyTransition(input: {
   from: string;
   prior: ThreadMessage[];
   agreementProvided: boolean;
+  // Who must confirm, and who already has. Omit requiredConfirmers on the
+  // replay path used for flags: a confirm then stays `agreed` so a later
+  // participant's confirm is not flagged as early.
+  requiredConfirmers?: readonly string[];
+  alreadyConfirmed?: readonly string[];
 }): TransitionResult {
   const { type, from, prior, agreementProvided } = input;
   const status = input.status;
@@ -84,10 +108,20 @@ export function applyTransition(input: {
   }
 
   if (type === "confirm") {
-    if (status === "agreed") {
-      return { status: "confirmed", storeAgreement: agreementProvided };
+    if (status !== "agreed") {
+      return { status, storeAgreement: false };
     }
-    return { status, storeAgreement: false };
+    const required = input.requiredConfirmers;
+    if (!required || required.length === 0) {
+      return { status: "agreed", storeAgreement: false };
+    }
+    const confirmed = new Set(input.alreadyConfirmed ?? []);
+    confirmed.add(from);
+    const everyone = required.every((id) => confirmed.has(id));
+    return {
+      status: everyone ? "confirmed" : "agreed",
+      storeAgreement: everyone && agreementProvided,
+    };
   }
 
   if (type === "reject") {
