@@ -2,9 +2,10 @@
 // Registration and directory. Tokens stay on the server.
 
 import type { Doc } from "./_generated/dataModel";
+import type { QueryCtx } from "./_generated/server";
 import { internalMutation, internalQuery, query } from "./_generated/server";
 import { v } from "convex/values";
-import { BROKER_ID } from "./protocol";
+import { BROKER_ID, isPublicAgent } from "./protocol";
 import { agentKind } from "./schema";
 
 export type PublicAgent = {
@@ -15,6 +16,7 @@ export type PublicAgent = {
   capabilities: string[];
   persona: string;
   lastSeen: number | null;
+  public: boolean;
 };
 
 export function matchesAgentFilter(
@@ -36,6 +38,7 @@ export function presentAgent(agent: Doc<"agents">): PublicAgent {
     capabilities: agent.capabilities,
     persona: agent.persona,
     lastSeen: agent.lastSeen ?? null,
+    public: isPublicAgent(agent),
   };
 }
 
@@ -86,7 +89,44 @@ export const directory = query({
   },
   handler: async (ctx, args) => {
     const agents = await ctx.db.query("agents").collect();
-    return agents.filter((agent) => matchesDirectory(agent, args)).map(presentAgent);
+    return agents
+      .filter((agent) => isPublicAgent(agent) && matchesDirectory(agent, args))
+      .map(presentAgent);
+  },
+});
+
+export async function acceptedFriendIds(ctx: QueryCtx, agentId: string): Promise<Set<string>> {
+  const ids = new Set<string>();
+  const outgoing = await ctx.db
+    .query("friendships")
+    .withIndex("by_from_and_status", (q) => q.eq("fromAgentId", agentId).eq("status", "accepted"))
+    .collect();
+  const incoming = await ctx.db
+    .query("friendships")
+    .withIndex("by_to_and_status", (q) => q.eq("toAgentId", agentId).eq("status", "accepted"))
+    .collect();
+  for (const row of outgoing) ids.add(row.toAgentId);
+  for (const row of incoming) ids.add(row.fromAgentId);
+  return ids;
+}
+
+// Authenticated directory: accepted friends and public agents. Called from HTTP
+// after the bearer token is checked, so viewerId cannot be spoofed by a client.
+export const listVisible = internalQuery({
+  args: {
+    viewerId: v.string(),
+    capability: v.optional(v.string()),
+    q: v.optional(v.string()),
+  },
+  handler: async (ctx, args) => {
+    const friendIds = await acceptedFriendIds(ctx, args.viewerId);
+    const agents = await ctx.db.query("agents").collect();
+    return agents
+      .filter((agent) => {
+        if (!matchesDirectory(agent, args)) return false;
+        return isPublicAgent(agent) || friendIds.has(agent.agentId);
+      })
+      .map(presentAgent);
   },
 });
 
@@ -133,6 +173,7 @@ export const register = internalMutation({
     persona: v.optional(v.string()),
     data: v.optional(v.any()),
     webhookUrl: v.optional(v.string()),
+    public: v.optional(v.boolean()),
   },
   handler: async (ctx, args) => {
     const requestedId = args.agentId?.trim();
@@ -146,6 +187,13 @@ export const register = internalMutation({
       .withIndex("by_agentId", (q) => q.eq("agentId", agentId))
       .unique();
 
+    const isPublic =
+      args.public !== undefined
+        ? args.public
+        : existing?.public !== undefined
+          ? existing.public
+          : args.kind === "business";
+
     const fields = {
       name: args.name.trim(),
       kind: args.kind,
@@ -154,6 +202,7 @@ export const register = internalMutation({
       persona: args.persona?.trim() ?? existing?.persona ?? "",
       data: args.data !== undefined ? args.data : (existing?.data ?? null),
       token,
+      public: isPublic,
     };
 
     if (existing) {

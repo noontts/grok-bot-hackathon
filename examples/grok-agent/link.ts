@@ -96,6 +96,7 @@ export type TaskView = {
     initiatorId: string;
     participantIds: string[];
     agreement: unknown;
+    confirmations: Array<{ agentId: string; at: number }>;
   };
   thread: Array<{
     type: string;
@@ -129,9 +130,17 @@ export async function fetchTask(client: LinkClient, taskId: string): Promise<Tas
         ? task.participantIds.filter((item): item is string => typeof item === "string")
         : [],
       agreement: task.agreement ?? null,
+      confirmations: Array.isArray(task.confirmations)
+        ? task.confirmations.filter(isConfirmation)
+        : [],
     },
     thread,
   };
+}
+
+function isConfirmation(value: unknown): value is { agentId: string; at: number } {
+  if (!isRecord(value)) return false;
+  return typeof value.agentId === "string" && typeof value.at === "number";
 }
 
 function isThreadMessage(value: unknown): value is TaskView["thread"][number] {

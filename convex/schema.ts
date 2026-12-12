@@ -51,6 +51,8 @@ export default defineSchema({
     token: v.optional(v.string()),
     webhookUrl: v.optional(v.string()),
     lastSeen: v.optional(v.number()),
+    // Businesses default to true at register when omitted. Personal agents default to false.
+    public: v.optional(v.boolean()),
   })
     .index("by_agentId", ["agentId"])
     .index("by_token", ["token"]),
@@ -63,6 +65,15 @@ export default defineSchema({
     status: taskStatus,
     agreement: v.optional(v.any()),
     createdAt: v.optional(v.number()),
+    // One entry per participant who sent confirm while the task was agreed.
+    confirmations: v.optional(
+      v.array(
+        v.object({
+          agentId: v.string(),
+          at: v.number(),
+        }),
+      ),
+    ),
   }),
 
   messages: defineTable({
@@ -79,4 +90,17 @@ export default defineSchema({
   })
     .index("by_taskId", ["taskId"])
     .index("by_to", ["to"]),
+
+  friendships: defineTable({
+    fromAgentId: v.string(),
+    toAgentId: v.string(),
+    status: v.union(v.literal("pending"), v.literal("accepted"), v.literal("declined")),
+    createdAt: v.number(),
+    respondedAt: v.optional(v.number()),
+  })
+    .index("by_from", ["fromAgentId"])
+    .index("by_to", ["toAgentId"])
+    .index("by_from_and_to", ["fromAgentId", "toAgentId"])
+    .index("by_from_and_status", ["fromAgentId", "status"])
+    .index("by_to_and_status", ["toAgentId", "status"]),
 });

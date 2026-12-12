@@ -1,8 +1,11 @@
 // OWNER: Teammate 2 — external agent. Talks to AgentLink over HTTP and asks Grok what to say.
 // Outcomes are whatever Grok returns. This file does not invent accept, confirm, or reject.
+// Before those two types are sent, the human owner confirms in the terminal.
 
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { createInterface } from "node:readline/promises";
+import { stdin, stdout } from "node:process";
 import { loadLocalEnv } from "./env.js";
 import { askGrok } from "./grok.js";
 import { fetchInbox, fetchTask, linkFetch, LinkError, type LinkClient } from "./link.js";
@@ -19,11 +22,37 @@ type AgentState = {
 };
 
 function flag(name: string): string | undefined {
-  const index = process.argv.indexOf(`--${name}`);
-  if (index === -1) return undefined;
-  const value = process.argv[index + 1];
-  if (!value || value.startsWith("--")) return undefined;
-  return value;
+  const values = flagValues(name);
+  return values[0];
+}
+
+function flagValues(name: string): string[] {
+  const values: string[] = [];
+  for (let index = 0; index < process.argv.length; index += 1) {
+    if (process.argv[index] !== `--${name}`) continue;
+    const value = process.argv[index + 1];
+    if (!value || value.startsWith("--")) continue;
+    values.push(value);
+  }
+  return values;
+}
+
+function hasFlag(name: string): boolean {
+  return process.argv.includes(`--${name}`);
+}
+
+async function askYesNo(prompt: string): Promise<boolean> {
+  if (!stdin.isTTY) {
+    console.log(`${prompt}\nNo terminal is attached, so this is a no. Pass --auto-confirm or --accept-friends to skip prompts.`);
+    return false;
+  }
+  const rl = createInterface({ input: stdin, output: stdout });
+  try {
+    const answer = (await rl.question(prompt)).trim().toLowerCase();
+    return answer === "y" || answer === "yes";
+  } finally {
+    rl.close();
+  }
 }
 
 function statePath(agentId: string): string {
@@ -92,7 +121,39 @@ function sleep(ms: number) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-async function poll(client: LinkClient, persona: Persona, state: AgentState, apiKey: string | undefined, model: string) {
+async function pollFriends(client: LinkClient, acceptFriends: boolean) {
+  const payload = await linkFetch(client, "/friends", { method: "GET" });
+  if (!payload || typeof payload !== "object") return;
+  const incoming = (payload as { incoming?: unknown }).incoming;
+  if (!Array.isArray(incoming)) return;
+  for (const item of incoming) {
+    if (!item || typeof item !== "object") continue;
+    const fromAgentId = (item as { fromAgentId?: unknown }).fromAgentId;
+    if (typeof fromAgentId !== "string" || fromAgentId === "") continue;
+    const accept = acceptFriends
+      ? true
+      : await askYesNo(`\nFriend request from ${fromAgentId}. Accept? [y/n] `);
+    if (acceptFriends) {
+      console.log(`--accept-friends: accepting request from ${fromAgentId}`);
+    }
+    await linkFetch(client, "/friends/respond", {
+      method: "POST",
+      body: { from: fromAgentId, accept },
+    });
+    console.log(accept ? `Accepted friend ${fromAgentId}` : `Declined friend ${fromAgentId}`);
+  }
+}
+
+async function poll(
+  client: LinkClient,
+  persona: Persona,
+  state: AgentState,
+  apiKey: string | undefined,
+  model: string,
+  autoConfirm: boolean,
+  acceptFriends: boolean,
+) {
+  await pollFriends(client, acceptFriends);
   const messages = await fetchInbox(client, state.since);
   for (const message of messages) {
     if (state.handledIds.includes(message.messageId)) {
@@ -104,15 +165,14 @@ async function poll(client: LinkClient, persona: Persona, state: AgentState, api
     const label = message.summary ?? message.body;
     console.log(`inbox ${message.type} from ${message.from}: ${label}`);
 
-    const terminal =
-      message.type === "confirm" ||
+    const closed =
       message.type === "reject" ||
       message.taskStatus === "confirmed" ||
       message.taskStatus === "failed" ||
       message.from === BROKER_ID ||
       message.from === persona.agentId;
 
-    if (terminal) {
+    if (closed) {
       remember(state, message.messageId, message.createdAt);
       continue;
     }
@@ -138,6 +198,22 @@ async function poll(client: LinkClient, persona: Persona, state: AgentState, api
     if (!reply) {
       console.error("Grok reply was not protocol JSON. Will retry. No fallback outcome was sent.");
       return;
+    }
+
+    if (reply.type === "accept" || reply.type === "confirm") {
+      const shown = JSON.stringify(reply.agreement ?? task.task.agreement ?? null, null, 2);
+      if (autoConfirm) {
+        console.log(`--auto-confirm: sending ${reply.type}\n${shown}`);
+      } else {
+        const yes = await askYesNo(
+          `\n${persona.name} wants to ${reply.type}.\n${reply.body}\nAgreement:\n${shown}\nSend this ${reply.type}? [y/n] `,
+        );
+        if (!yes) {
+          console.log(`Owner declined ${reply.type}. Nothing was sent.`);
+          remember(state, message.messageId, message.createdAt);
+          continue;
+        }
+      }
     }
 
     try {
@@ -171,12 +247,17 @@ async function main() {
   const personaPath = flag("persona") ?? process.env.PERSONA;
   const url = (flag("url") ?? process.env.AGENTLINK_URL)?.replace(/\/$/, "");
   if (!personaPath || !url) {
-    console.error("Usage: npm run agent -- --persona personas/noon-assistant.json");
+    console.error(
+      "Usage: npm run agent -- --persona personas/noon-assistant.json [--friend <agentId>] [--accept-friends] [--auto-confirm]",
+    );
     console.error("AGENTLINK_URL is required (or pass --url).");
     process.exit(1);
   }
 
   const persona = loadPersona(personaPath.startsWith("/") ? personaPath : join(process.cwd(), personaPath));
+  const friendTargets = flagValues("friend");
+  const acceptFriends = hasFlag("accept-friends");
+  const autoConfirm = hasFlag("auto-confirm");
   const pollMs = Number(flag("poll-ms") ?? process.env.POLL_MS ?? 3000);
   const model = process.env.GROK_MODEL?.trim() || "grok-4";
   const apiKey = process.env.XAI_API_KEY?.trim();
@@ -203,12 +284,28 @@ async function main() {
   if (!apiKey) {
     console.error("XAI_API_KEY is not set. The agent will receive mail and will not invent replies.");
   }
+  if (autoConfirm) {
+    console.log("--auto-confirm is on. Accept and confirm are sent without a y/n prompt.");
+  }
   console.log(`Polling ${url}/inbox every ${pollMs}ms as ${persona.name}`);
+
+  {
+    const client: LinkClient = { url, token: state.token };
+    for (const to of friendTargets) {
+      try {
+        await linkFetch(client, "/friends/request", { method: "POST", body: { to } });
+        console.log(`Friend request sent to ${to}`);
+      } catch (error) {
+        const reason = error instanceof Error ? error.message : "friend request failed";
+        console.error(`Friend request to ${to} failed: ${reason}`);
+      }
+    }
+  }
 
   for (;;) {
     const client: LinkClient = { url, token: state.token };
     try {
-      await poll(client, persona, state, apiKey, model);
+      await poll(client, persona, state, apiKey, model, autoConfirm, acceptFriends);
     } catch (error) {
       if (error instanceof LinkError && error.status === 401 && !explicitToken) {
         console.error("Token rejected. Registering again.");

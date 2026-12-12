@@ -25,6 +25,8 @@ type GraphLink = {
   source: string;
   target: string;
   label: string;
+  dashed?: boolean;
+  kind?: "message" | "friend";
 };
 
 function linksBetween(
@@ -39,9 +41,34 @@ function linksBetween(
       source: message.from,
       target: message.to,
       label: message.type,
+      kind: "message",
     });
   }
   return [...links.values()];
+}
+
+function friendLinks(
+  agents: Array<{ agentId: string }>,
+  friendships: Array<{
+    fromAgentId: string;
+    toAgentId: string;
+    status: "pending" | "accepted" | "declined";
+  }>,
+): GraphLink[] {
+  const ids = new Set(agents.map((agent) => agent.agentId));
+  const links: GraphLink[] = [];
+  for (const row of friendships) {
+    if (row.status === "declined") continue;
+    if (!ids.has(row.fromAgentId) || !ids.has(row.toAgentId)) continue;
+    links.push({
+      source: row.fromAgentId,
+      target: row.toAgentId,
+      label: row.status === "accepted" ? "friends" : "friend request",
+      dashed: row.status === "pending",
+      kind: "friend",
+    });
+  }
+  return links;
 }
 
 function GraphCanvas({
@@ -87,7 +114,8 @@ function GraphCanvas({
               nodeRelSize={7}
               nodeLabel={(node) => `${String(node.name)} (${String(node.kind)})`}
               nodeColor={(node) => (node.kind === "business" ? "#34d399" : "#fbbf24")}
-              linkColor={() => "#78716c"}
+              linkColor={(link) => (link.kind === "friend" ? "#fbbf24" : "#78716c")}
+              linkLineDash={(link) => (link.dashed ? [5, 4] : null)}
               linkDirectionalArrowLength={4}
               linkDirectionalArrowRelPos={1}
               linkLabel={(link) => String(link.label ?? "")}
@@ -133,8 +161,9 @@ function GraphCanvas({
 function LiveAgentGraph() {
   const agents = useQuery(api.agents.list);
   const messages = useQuery(api.messages.listRecent, { limit: 50 });
+  const friendships = useQuery(api.friends.list);
 
-  if (agents === undefined || messages === undefined) {
+  if (agents === undefined || messages === undefined || friendships === undefined) {
     return <p className="text-sm text-stone-400">Loading agents…</p>;
   }
 
@@ -148,8 +177,8 @@ function LiveAgentGraph() {
   return (
     <GraphCanvas
       nodes={nodes}
-      links={linksBetween(agents, messages)}
-      caption="Live agents. Edges are message types. A green dot means lastSeen within 30 seconds."
+      links={[...linksBetween(agents, messages), ...friendLinks(agents, friendships)]}
+      caption="Live agents. Gray edges are messages. Amber edges are friendships: solid is accepted, dashed is pending. A green dot means lastSeen within 30 seconds."
     />
   );
 }
@@ -167,8 +196,23 @@ export function AgentGraph({ live }: { live: boolean }) {
             kind: agent.kind,
             online: false,
           }))}
-          links={linksBetween(previewAgents, previewMessages)}
-          caption="Simulated preview — Convex is not connected. Links are not a negotiation result."
+          links={[
+            ...linksBetween(previewAgents, previewMessages),
+            {
+              source: "sim-noon-assistant",
+              target: "sim-riverside-bistro",
+              label: "friends",
+              kind: "friend",
+            },
+            {
+              source: "sim-noon-assistant",
+              target: "sim-lantern-noodle",
+              label: "friend request",
+              dashed: true,
+              kind: "friend",
+            },
+          ]}
+          caption="Simulated preview — Convex is not connected. Amber solid is an accepted friendship. Amber dashed is a pending request. Links are not a negotiation result."
         />
       )}
     </Panel>

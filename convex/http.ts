@@ -81,6 +81,17 @@ async function readJson(
   return { ok: true, value: payload };
 }
 
+async function optionalAgent(ctx: ActionCtx, request: Request) {
+  const token = bearer(request);
+  if (!token) return { agent: null } as const;
+  const agent = await ctx.runQuery(internal.agents.getByToken, { token });
+  if (!agent) {
+    return { error: json({ error: "Invalid token" }, 401) } as const;
+  }
+  await ctx.runMutation(internal.agents.touch, { agentId: agent.agentId });
+  return { agent } as const;
+}
+
 async function requireAgent(ctx: ActionCtx, request: Request) {
   const token = bearer(request);
   if (!token) {
@@ -110,6 +121,9 @@ options("/tasks");
 options("/messages");
 options("/inbox");
 options("/discover");
+options("/friends");
+options("/friends/request");
+options("/friends/respond");
 options("/reset");
 
 http.route({
@@ -156,6 +170,14 @@ http.route({
       persona = body.persona;
     }
 
+    let isPublic: boolean | undefined;
+    if (body.public !== undefined) {
+      if (typeof body.public !== "boolean") {
+        return json({ error: "public must be a boolean" }, 400);
+      }
+      isPublic = body.public;
+    }
+
     let webhookUrl: string | undefined;
     if (body.webhookUrl !== undefined) {
       if (typeof body.webhookUrl !== "string") {
@@ -177,6 +199,7 @@ http.route({
       ...(persona !== undefined ? { persona } : {}),
       ...(body.data !== undefined ? { data: body.data } : {}),
       ...(webhookUrl !== undefined ? { webhookUrl } : {}),
+      ...(isPublic !== undefined ? { public: isPublic } : {}),
     });
     return json(registered, 200);
   }),
@@ -189,10 +212,15 @@ http.route({
     const url = new URL(request.url);
     const capability = url.searchParams.get("capability") ?? undefined;
     const q = url.searchParams.get("q") ?? undefined;
-    const agents = await ctx.runQuery(api.agents.directory, {
+    const auth = await optionalAgent(ctx, request);
+    if ("error" in auth && auth.error) return auth.error;
+    const filter = {
       ...(capability ? { capability } : {}),
       ...(q ? { q } : {}),
-    });
+    };
+    const agents = auth.agent
+      ? await ctx.runQuery(internal.agents.listVisible, { viewerId: auth.agent.agentId, ...filter })
+      : await ctx.runQuery(api.agents.directory, filter);
     return json(agents, 200);
   }),
 });
@@ -332,7 +360,9 @@ http.route({
     const taskRequest = requiredString(parsed.value, "request");
     if (!taskRequest.ok) return json({ error: taskRequest.error }, 400);
 
-    const agents = await ctx.runQuery(api.agents.directory, {});
+    const agents = await ctx.runQuery(internal.agents.listVisible, {
+      viewerId: auth.agent.agentId,
+    });
     const directory = agents
       .filter((agent) => agent.agentId !== auth.agent.agentId)
       .map((agent) => ({
@@ -347,6 +377,61 @@ http.route({
       agents: directory,
     });
     return json(ranked, 200);
+  }),
+});
+
+http.route({
+  path: "/friends/request",
+  method: "POST",
+  handler: httpAction(async (ctx, request) => {
+    const auth = await requireAgent(ctx, request);
+    if ("error" in auth && auth.error) return auth.error;
+    const parsed = await readJson(request);
+    if (!parsed.ok) return parsed.response;
+    const to = requiredString(parsed.value, "to");
+    if (!to.ok) return json({ error: to.error }, 400);
+    const result = await ctx.runMutation(internal.friends.request, {
+      fromAgentId: auth.agent.agentId,
+      toAgentId: to.value,
+    });
+    if (!result.ok) return json({ error: result.error }, result.httpStatus);
+    return json(result.friendship, 200);
+  }),
+});
+
+http.route({
+  path: "/friends/respond",
+  method: "POST",
+  handler: httpAction(async (ctx, request) => {
+    const auth = await requireAgent(ctx, request);
+    if ("error" in auth && auth.error) return auth.error;
+    const parsed = await readJson(request);
+    if (!parsed.ok) return parsed.response;
+    const from = requiredString(parsed.value, "from");
+    if (!from.ok) return json({ error: from.error }, 400);
+    if (typeof parsed.value.accept !== "boolean") {
+      return json({ error: "accept must be a boolean" }, 400);
+    }
+    const result = await ctx.runMutation(internal.friends.respond, {
+      agentId: auth.agent.agentId,
+      fromAgentId: from.value,
+      accept: parsed.value.accept,
+    });
+    if (!result.ok) return json({ error: result.error }, result.httpStatus);
+    return json(result.friendship, 200);
+  }),
+});
+
+http.route({
+  path: "/friends",
+  method: "GET",
+  handler: httpAction(async (ctx, request) => {
+    const auth = await requireAgent(ctx, request);
+    if ("error" in auth && auth.error) return auth.error;
+    const friends = await ctx.runQuery(internal.friends.listFor, {
+      agentId: auth.agent.agentId,
+    });
+    return json(friends, 200);
   }),
 });
 

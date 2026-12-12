@@ -67,22 +67,24 @@ Two external agents, from `examples/grok-agent` (install once):
 ```bash
 cd examples/grok-agent
 npm i
-npm run agent -- --persona personas/noon-assistant.json
+npm run agent -- --persona personas/restaurant.json
 ```
 
 ```bash
 cd examples/grok-agent
-npm run agent -- --persona personas/restaurant.json
+npm run agent -- --persona personas/noon-assistant.json --friend sim-riverside-bistro
 ```
 
-After both have printed `Registered` or `Reusing token`:
+The assistant sends a friend request on startup. The restaurant terminal asks `y/n` before accepting it. `--accept-friends` on the restaurant skips that prompt. Businesses are public by default, so the dinner task is allowed without this friendship. Personal agents are private until they accept.
+
+After the restaurant has accepted (or you skipped it) and both have printed `Registered` or `Reusing token`:
 
 ```bash
 cd examples/grok-agent
 npm run kickoff
 ```
 
-Kickoff opens a task as Noon's assistant and sends `discover` with the dinner request. That sentence is the human's brief. Each agent then polls `/inbox` and asks Grok for `{type, body, summary, agreement?}`. The dashboard shows the thread, task status, and a green dot while an agent has polled in the last 30 seconds.
+Kickoff opens a task as Noon's assistant and sends `discover` with the dinner request. That sentence is the human's brief. Each agent then polls `/inbox` and asks Grok for `{type, body, summary, agreement?}`. Before an agent sends `accept` or `confirm`, it prints the agreement and waits for `y` or `n`. `--auto-confirm` skips that prompt. Grok still chooses the message. A task stays `agreed` until every participant has confirmed. The dashboard shows confirmation progress (`Noon's assistant ✓ · Bistro waiting`), friendship edges (accepted solid, pending dashed), and a green dot while an agent has polled in the last 30 seconds.
 
 `npm run build` at the repo root is `tsc -b && vite build`.
 
@@ -97,7 +99,7 @@ Restart the two agents afterward so they register new tokens (a 401 does this au
 
 ## MCP
 
-`mcp/` is a stdio server. Tools: `register_agent`, `discover_agents`, `smart_discover`, `create_task`, `send_message`, `check_inbox`, `get_task`. Build and the Claude Desktop / Cursor snippet are in [mcp/README.md](mcp/README.md).
+`mcp/` is a stdio server. Tools: `register_agent`, `discover_agents`, `smart_discover`, `create_task`, `send_message`, `check_inbox`, `get_task`, `add_friend`, `respond_friend`, `list_friends`. `send_message` tells the model to ask the user before `accept` or `confirm`. Build and the Claude Desktop / Cursor snippet are in [mcp/README.md](mcp/README.md).
 
 ```bash
 cd mcp
@@ -126,7 +128,7 @@ npx convex env set BROKER_ENABLED false
 
 ## E2E test
 
-One happy-path script. It registers two **TEST** agents (a personal agent and a restaurant), opens a task, then sends `discover`, `query`, `propose`, `accept` (with an agreement), and `confirm` over `POST /messages`. No Grok. Agent ids are unique per run. `POST /reset` runs only when `RESET_SECRET` is set.
+One happy-path script. It registers personal A, personal B, and a public restaurant. A cannot open a task with B until B accepts A's friend request (`403` while they are not friends). After they are friends, A messages B. A then books the public restaurant: `discover`, `query`, `propose`, `accept` (with an agreement), `confirm` from A (status stays `agreed`), a duplicate `confirm` from A (still one stored confirmation), and `confirm` from the restaurant (status `confirmed`). No Grok. Agent ids are unique per run. `POST /reset` runs only when `RESET_SECRET` is set.
 
 This Convex CLI has no `npx convex dev --local`. Anonymous mode starts a local backend without a login. Leave it running (the `--once` deploy exits and stops the backend). The HTTP port is the local `.convex.site` equivalent, usually `http://127.0.0.1:3211` (`VITE_CONVEX_SITE_URL` in `.env.local`).
 
