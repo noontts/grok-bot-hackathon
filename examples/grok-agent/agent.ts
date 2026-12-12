@@ -8,7 +8,14 @@ import { createInterface } from "node:readline/promises";
 import { stdin, stdout } from "node:process";
 import { loadLocalEnv } from "./env.js";
 import { askGrok } from "./grok.js";
-import { fetchInbox, fetchTask, linkFetch, LinkError, type LinkClient } from "./link.js";
+import {
+  fetchInbox,
+  fetchTask,
+  linkFetch,
+  LinkError,
+  type InboxFriendRequest,
+  type LinkClient,
+} from "./link.js";
 import { loadPersona, type Persona } from "./persona.js";
 
 const BROKER_ID = "agentlink-broker";
@@ -121,26 +128,23 @@ function sleep(ms: number) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-async function pollFriends(client: LinkClient, acceptFriends: boolean) {
-  const payload = await linkFetch(client, "/friends", { method: "GET" });
-  if (!payload || typeof payload !== "object") return;
-  const incoming = (payload as { incoming?: unknown }).incoming;
-  if (!Array.isArray(incoming)) return;
-  for (const item of incoming) {
-    if (!item || typeof item !== "object") continue;
-    const fromAgentId = (item as { fromAgentId?: unknown }).fromAgentId;
-    if (typeof fromAgentId !== "string" || fromAgentId === "") continue;
-    const accept = acceptFriends
-      ? true
-      : await askYesNo(`\nFriend request from ${fromAgentId}. Accept? [y/n] `);
+async function handleFriendRequests(
+  client: LinkClient,
+  requests: InboxFriendRequest[],
+  acceptFriends: boolean,
+) {
+  for (const request of requests) {
+    const who = request.fromName === request.from ? request.from : `${request.fromName} (${request.from})`;
+    console.log(`inbox friend request from ${who}`);
+    const accept = acceptFriends ? true : await askYesNo(`\nFriend request from ${who}. Accept? [y/n] `);
     if (acceptFriends) {
-      console.log(`--accept-friends: accepting request from ${fromAgentId}`);
+      console.log(`--accept-friends: accepting request from ${who}`);
     }
     await linkFetch(client, "/friends/respond", {
       method: "POST",
-      body: { from: fromAgentId, accept },
+      body: { from: request.from, accept },
     });
-    console.log(accept ? `Accepted friend ${fromAgentId}` : `Declined friend ${fromAgentId}`);
+    console.log(accept ? `Accepted friend ${request.from}` : `Declined friend ${request.from}`);
   }
 }
 
@@ -153,9 +157,9 @@ async function poll(
   autoConfirm: boolean,
   acceptFriends: boolean,
 ) {
-  await pollFriends(client, acceptFriends);
-  const messages = await fetchInbox(client, state.since);
-  for (const message of messages) {
+  const inbox = await fetchInbox(client, state.since);
+  await handleFriendRequests(client, inbox.friendRequests, acceptFriends);
+  for (const message of inbox.messages) {
     if (state.handledIds.includes(message.messageId)) {
       state.since = Math.max(state.since, message.createdAt);
       writeState(state);

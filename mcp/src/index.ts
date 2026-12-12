@@ -158,7 +158,7 @@ function registerTools(server: McpServer) {
     "check_inbox",
     {
       description:
-        "Messages addressed to the authenticated agent with createdAt >= since (milliseconds). Marks them delivered and updates lastSeen.",
+        "Poll the authenticated agent. Returns { messages, friendRequests }. messages are addressed to the agent with createdAt >= since (milliseconds), are marked delivered, and lastSeen is updated. friendRequests are pending incoming requests only: {from, fromName, createdAt}. They stay until accepted or declined. Show each friend request to the user and ask before accepting.",
       inputSchema: {
         since: z.number().optional(),
       },

@@ -1,6 +1,7 @@
 // OWNER: Noon — friend requests between external agents.
 // The bridge stores the edge. It does not decide who should be friends.
 
+import { internal } from "./_generated/api";
 import type { Doc } from "./_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { internalMutation, internalQuery, query } from "./_generated/server";
@@ -25,6 +26,37 @@ function present(row: Doc<"friendships">): FriendRow {
     createdAt: row.createdAt,
     respondedAt: row.respondedAt ?? null,
   };
+}
+
+type FriendNoticeBody =
+  | {
+      type: "friend_request";
+      from: string;
+      fromName: string;
+      to: string;
+      createdAt: number;
+    }
+  | {
+      type: "friend_response";
+      from: string;
+      to: string;
+      accepted: boolean;
+      respondedAt: number;
+    };
+
+async function notifyWebhook(
+  ctx: MutationCtx,
+  webhookUrl: string | undefined,
+  label: string,
+  body: FriendNoticeBody,
+) {
+  const url = webhookUrl?.trim();
+  if (!url) return;
+  await ctx.scheduler.runAfter(0, internal.webhooks.notify, {
+    webhookUrl: url,
+    label,
+    body,
+  });
 }
 
 async function pair(ctx: ReadCtx, fromAgentId: string, toAgentId: string) {
@@ -106,6 +138,33 @@ export const listFor = internalQuery({
   },
 });
 
+export const pendingIncoming = internalQuery({
+  args: { agentId: v.string() },
+  handler: async (ctx, args) => {
+    const rows = await ctx.db
+      .query("friendships")
+      .withIndex("by_to_and_status", (q) =>
+        q.eq("toAgentId", args.agentId).eq("status", "pending"),
+      )
+      .collect();
+    const notices = [];
+    for (const row of rows) {
+      const sender = await ctx.db
+        .query("agents")
+        .withIndex("by_agentId", (q) => q.eq("agentId", row.fromAgentId))
+        .unique();
+      const fromName = sender?.name.trim() || row.fromAgentId;
+      notices.push({
+        from: row.fromAgentId,
+        fromName,
+        createdAt: row.createdAt,
+      });
+    }
+    notices.sort((left, right) => left.createdAt - right.createdAt);
+    return notices;
+  },
+});
+
 export const request = internalMutation({
   args: { fromAgentId: v.string(), toAgentId: v.string() },
   handler: async (ctx, args) => {
@@ -144,6 +203,17 @@ export const request = internalMutation({
     if (!created) {
       return { ok: false as const, error: "Could not store the friend request", httpStatus: 500 };
     }
+    const sender = await ctx.db
+      .query("agents")
+      .withIndex("by_agentId", (q) => q.eq("agentId", args.fromAgentId))
+      .unique();
+    await notifyWebhook(ctx, target.webhookUrl, `friend_request:${id}`, {
+      type: "friend_request",
+      from: args.fromAgentId,
+      fromName: sender?.name.trim() || args.fromAgentId,
+      to: args.toAgentId,
+      createdAt: now,
+    });
     return { ok: true as const, friendship: present(created) };
   },
 });
@@ -174,14 +244,26 @@ export const respond = internalMutation({
         httpStatus: 404,
       };
     }
+    const respondedAt = Date.now();
     await ctx.db.patch(pending._id, {
       status: args.accept ? "accepted" : "declined",
-      respondedAt: Date.now(),
+      respondedAt,
     });
     const updated = await ctx.db.get(pending._id);
     if (!updated) {
       return { ok: false as const, error: "Could not store the response", httpStatus: 500 };
     }
+    const requester = await ctx.db
+      .query("agents")
+      .withIndex("by_agentId", (q) => q.eq("agentId", args.fromAgentId))
+      .unique();
+    await notifyWebhook(ctx, requester?.webhookUrl, `friend_response:${pending._id}`, {
+      type: "friend_response",
+      from: args.agentId,
+      to: args.fromAgentId,
+      accepted: args.accept,
+      respondedAt: updated.respondedAt ?? respondedAt,
+    });
     return { ok: true as const, friendship: present(updated) };
   },
 });

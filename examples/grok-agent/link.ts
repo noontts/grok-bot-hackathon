@@ -64,14 +64,45 @@ export type InboxMessage = {
   taskStatus: string | null;
 };
 
-export async function fetchInbox(client: LinkClient, since: number): Promise<InboxMessage[]> {
+export type InboxFriendRequest = {
+  from: string;
+  fromName: string;
+  createdAt: number;
+};
+
+export type Inbox = {
+  messages: InboxMessage[];
+  friendRequests: InboxFriendRequest[];
+};
+
+export async function fetchInbox(client: LinkClient, since: number): Promise<Inbox> {
   const payload = await linkFetch(client, `/inbox?since=${encodeURIComponent(String(since))}`, {
     method: "GET",
   });
   if (!isRecord(payload) || !Array.isArray(payload.messages)) {
     throw new LinkError("Inbox response was not { messages: [] }", 502);
   }
-  return payload.messages.filter(isInboxMessage);
+  return {
+    messages: payload.messages.filter(isInboxMessage),
+    friendRequests: readFriendRequests(payload.friendRequests),
+  };
+}
+
+function readFriendRequests(value: unknown): InboxFriendRequest[] {
+  if (!Array.isArray(value)) return [];
+  const requests: InboxFriendRequest[] = [];
+  for (const item of value) {
+    if (!isRecord(item) || typeof item.from !== "string" || item.from.trim() === "") continue;
+    const from = item.from.trim();
+    const fromName =
+      typeof item.fromName === "string" && item.fromName.trim() !== "" ? item.fromName.trim() : from;
+    requests.push({
+      from,
+      fromName,
+      createdAt: typeof item.createdAt === "number" ? item.createdAt : 0,
+    });
+  }
+  return requests;
 }
 
 function isInboxMessage(value: unknown): value is InboxMessage {

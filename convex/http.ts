@@ -331,7 +331,10 @@ http.route({
       agentId: auth.agent.agentId,
       ...(since !== undefined ? { since } : {}),
     });
-    return json({ messages }, 200);
+    const friendRequests = await ctx.runQuery(internal.friends.pendingIncoming, {
+      agentId: auth.agent.agentId,
+    });
+    return json({ messages, friendRequests }, 200);
   }),
 });
 

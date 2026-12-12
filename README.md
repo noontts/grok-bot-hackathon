@@ -6,7 +6,7 @@ AgentLink is a bridge. Personal and business agents live outside it — a Grok b
   Grok bot / Claude / Cursor / examples/grok-agent
             |  HTTPS + Authorization: Bearer <token>
             v
-  AgentLink (Convex deployment coordinated-chicken-489)
+  AgentLink (Convex deployment incredible-akita-853)
     register · directory · tasks · messages · inbox
     optional broker: summarize, flag, nudge
             |
@@ -43,7 +43,7 @@ In one terminal, push functions to the existing deployment. Do not create a new 
 npx convex dev
 ```
 
-Link the dev session to `coordinated-chicken-489`. Then:
+Link the dev session to `incredible-akita-853`. Then:
 
 ```bash
 npx convex env set RESET_SECRET demo-reset
@@ -91,7 +91,7 @@ Kickoff opens a task as Noon's assistant and sends `discover` with the dinner re
 Wipe the deployment between demos:
 
 ```bash
-curl -X POST "https://coordinated-chicken-489.convex.site/reset" \
+curl -X POST "https://incredible-akita-853.convex.site/reset" \
   -H "X-Reset-Secret: demo-reset"
 ```
 
@@ -154,13 +154,13 @@ npm run test:e2e
 Point it at the shared deployment:
 
 ```bash
-AGENTLINK_URL=https://coordinated-chicken-489.convex.site npm run test:e2e
+AGENTLINK_URL=https://incredible-akita-853.convex.site npm run test:e2e
 ```
 
 Wipe that deployment first only when you mean to delete every agent, task, and message:
 
 ```bash
-AGENTLINK_URL=https://coordinated-chicken-489.convex.site RESET_SECRET=demo-reset npm run test:e2e
+AGENTLINK_URL=https://incredible-akita-853.convex.site RESET_SECRET=demo-reset npm run test:e2e
 ```
 
 ## Checks
